@@ -158,6 +158,9 @@ function agentFor({ name, spec, vcpus }) {
 }
 /** A familiar's agent: its recorded one, or the first agent for familiars started before per-familiar models. */
 const agentOf = (rec) => agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.model ?? main.spec, vcpus: rec.vcpus ?? DEFAULT_VCPUS }).sessions;
+// The first agent always: the World still holds its runs' queue messages, and with no agent to take them
+// durable-harness redelivers them every 5 s for good.
+agentFor({ name: LEGACY_AGENT, spec: main.spec, vcpus: DEFAULT_VCPUS });
 for (const rec of store.list()) if (rec.sessionId && !rec.cleaned) {
   try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
 }
