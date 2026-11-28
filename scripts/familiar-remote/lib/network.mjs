@@ -25,11 +25,11 @@ export function readRules(repo, authorization) {
  * repository the same domains with read rules on github.com. An allowed
  * domain still admits every request; the rules only add the header.
  * @param {{ repo?: string, private?: boolean } | undefined} familiar
- * @param {() => string} token the driver's GitHub token, read only when needed
+ * @param {(repo: string) => string | Promise<string>} token a token that can read the repo, asked only when needed
  */
-export function policyFor(familiar, token) {
+export async function policyFor(familiar, token) {
   if (!familiar?.private || !familiar.repo) return { allow: ALLOW };
   const allow = Object.fromEntries(ALLOW.map((d) => [d, []]));
-  allow['github.com'] = readRules(familiar.repo, basicAuth(token()));
+  allow['github.com'] = readRules(familiar.repo, basicAuth(await token(familiar.repo)));
   return { allow };
 }

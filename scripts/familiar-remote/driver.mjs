@@ -16,6 +16,7 @@ import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from
 import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO } from './lib/publish.mjs';
 import { basicAuth, policyFor } from './lib/network.mjs';
+import { stsMinter, usesSts } from './lib/ghsts.mjs';
 import { imageStatus, REGION } from './lib/image.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
 import { claim, consume, formatDelivery, routeFor, senderOf, watchInbox } from './lib/inbox.mjs';
@@ -66,7 +67,11 @@ function getGhToken() {
   return ghToken;
 }
 // The Basic header and its base64 too: a private repo's network rule carries the token in that form.
-const secrets = () => [gatewayKey, ghToken, ...(ghToken ? [basicAuth(ghToken), basicAuth(ghToken).slice(6)] : [])].filter(Boolean);
+// Private vercel/* repos clone with a gh-sts read token for that repo; other private repos with the gh login.
+const sts = stsMinter({ getOidc: () => getVercelOidcToken(), policy: process.env.REMOTE_FAMILIAR_GH_STS_POLICY || undefined });
+const cloneToken = (repo) => { log(`clone rule for ${repo}: ${usesSts(repo) ? 'gh-sts read token' : 'gh login'}`); return usesSts(repo) ? sts.token(repo) : getGhToken(); };
+// The Basic header and its base64 too: a private repo's network rule carries the token in that form.
+const secrets = () => [gatewayKey, ghToken, ...sts.secrets()].filter(Boolean).flatMap((t) => [t, basicAuth(t), basicAuth(t).slice(6)]);
 
 // ---- models ----
 const models = createModels();
@@ -140,7 +145,7 @@ const boxFor = (vcpus) => sandbox({
   idleMs: 10 * 60_000,
   commandTimeoutMs: 20 * 60_000,
   // Called on every attach: a private repo's familiar gets git read access to that repo only (lib/network.mjs).
-  network: ({ sessionId }) => policyFor(familiarOf(sessionId), getGhToken),
+  network: ({ sessionId }) => policyFor(familiarOf(sessionId), cloneToken),
   budget: { sessionUsd: Number(process.env.REMOTE_FAMILIAR_SESSION_USD || 25), vmSeconds: Number(process.env.REMOTE_FAMILIAR_VM_SECONDS || 3 * 3600) },
 });
 const world = createWorld({ dataDir: P.world, recoverActiveRuns: true });
@@ -342,7 +347,16 @@ async function startFamiliar(req) {
     log(`refused ${name}: no access to ${req.repo}`);
     return;
   }
-  store.put({ name, repo, private: isPrivate, brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
+  // Mint the clone token now: a gh-sts refusal fails the start here, not the first command in the VM.
+  if (isPrivate && usesSts(repo)) {
+    try { await sts.token(repo); } catch (e) {
+      store.put({ name, repo, status: 'failed', error: String(e?.message ?? e).slice(0, 400), startedAt: Date.now() });
+      log(`refused ${name}: ${e.message}`);
+      return;
+    }
+  }
+  const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
+  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(repo);
     const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;

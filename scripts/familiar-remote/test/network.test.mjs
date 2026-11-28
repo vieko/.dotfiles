@@ -2,15 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ALLOW, basicAuth, policyFor, readRules } from '../lib/network.mjs';
 
-test('a public repo, or a familiar not known yet, gets the plain allow list and no token read', () => {
+test('a public repo, or a familiar not known yet, gets the plain allow list and no token read', async () => {
   const token = () => { throw new Error('token read'); };
-  assert.deepEqual(policyFor({ repo: 'vieko/pi-redact', private: false }, token), { allow: ALLOW });
-  assert.deepEqual(policyFor({ repo: 'vieko/pi-redact' }, token), { allow: ALLOW });
-  assert.deepEqual(policyFor(undefined, token), { allow: ALLOW });
+  assert.deepEqual(await policyFor({ repo: 'vieko/pi-redact', private: false }, token), { allow: ALLOW });
+  assert.deepEqual(await policyFor({ repo: 'vieko/pi-redact' }, token), { allow: ALLOW });
+  assert.deepEqual(await policyFor(undefined, token), { allow: ALLOW });
 });
 
-test('a private repo keeps every domain and adds the credential to git reads of that repo only', () => {
-  const p = policyFor({ repo: 'vieko/sandbox-python', private: true }, () => 'gho_test');
+test('a private repo keeps every domain and adds the credential to git reads of that repo only', async () => {
+  let asked;
+  const p = await policyFor({ repo: 'vieko/sandbox-python', private: true }, async (repo) => { asked = repo; return 'gho_test'; });
+  assert.equal(asked, 'vieko/sandbox-python');
   assert.deepEqual(Object.keys(p.allow).sort(), [...ALLOW].sort());
   for (const d of ALLOW.filter((x) => x !== 'github.com')) assert.deepEqual(p.allow[d], []);
   const rules = p.allow['github.com'];
