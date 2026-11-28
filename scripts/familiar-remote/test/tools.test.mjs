@@ -180,3 +180,20 @@ test('review: deterministic checks and verdicts', async () => {
   assert.equal((await modelReview({ brief: 'b', patch: 'p', ask: async () => clean })).verdict, 'pass');
   assert.equal((await modelReview({ brief: 'b', patch: 'x'.repeat(60_001), ask: async () => clean })).verdict, 'hold');
 });
+
+test('report refuses while request_publish is in flight, then goes through', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const t = setup({ decision: null });
+  try {
+    const approvals = t.deps.approvals;
+    const deps = { ...t.deps, approvals: { ...approvals, waitFor: async () => { await gate; return 'denied'; } } };
+    const pub = requestPublishTool(deps).execute({ title: 'fix: x', body: 'b' }, t.io);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.match(await reportTool(deps).execute({ body: 'done, no PR yet' }, t.io), /has not returned yet/);
+    assert.equal(t.sent.length, 0);
+    release();
+    assert.match(await pub, /did not approve/);
+    assert.equal(await reportTool(deps).execute({ body: 'publish denied' }, t.io), 'report sent to s-summoner000');
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
