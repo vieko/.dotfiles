@@ -59,7 +59,11 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   in the Sigil overview (the user stamp: it speaks for the user on scope,
   never for a publish): mid-turn it lands as a steer,
   after its report it starts a new turn on the same VM, and a second
-  `request_publish` adds a commit to its open PR. One model per driver.
+  `request_publish` adds a signed commit to its open PR (proven live:
+  vieko/pi-redact#13). The publish review denies a real secret but holds
+  a generated test key for the user. Away from the desk, the overview is
+  on the tailnet at `https://phyrexia.tailc2994c.ts.net` (`tailscale
+  serve`; off with `tailscale serve --https=443 off`). One model per driver.
   Code: `scripts/familiar-remote/`.
 - **Scout**: a read-only child from the `scout` tool (haiku, read-only
   tools, up to 8 tasks). It writes nothing, so it is not a construct. Its
