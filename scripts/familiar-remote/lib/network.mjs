@@ -5,7 +5,8 @@
 // API stay anonymous. The same shape as the anvil sandbox lane
 // (scripts/sandbox/anvil-sandbox.mjs).
 
-export const ALLOW = ['github.com', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'registry.npmjs.org', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+// nodejs.org: node-gyp downloads Node headers there for a native build (better-sqlite3 in vercel/gtm).
+export const ALLOW = ['github.com', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'registry.npmjs.org', 'nodejs.org', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 /** The Authorization value git sends for a token over https. */
 export const basicAuth = (token) => `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
