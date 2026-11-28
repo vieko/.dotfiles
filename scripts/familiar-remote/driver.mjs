@@ -7,13 +7,14 @@
 // it stays "model running" until something drives it again.
 
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, registerSession, addressOf, requestQueue, readJson, writeJson, NAME } from './lib/state.mjs';
 import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from './lib/model.mjs';
-import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
+import { reportTool, requestPublishTool, resumePublish, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO, branchAllowed } from './lib/publish.mjs';
 import { basicAuth, policyFor } from './lib/network.mjs';
 import { stsMinter, usesSts } from './lib/ghsts.mjs';
@@ -125,11 +126,13 @@ function alert(id) {
 }
 
 // ---- the agent ----
+const ACTIVE_STATUSES = new Set(['starting', 'running', 'waiting-approval']);
 const bySession = new Map(store.list().filter((f) => f.sessionId).map((f) => [f.sessionId, f.name]));
 const familiarOf = (runId) => { const name = bySession.get(runId); return name ? store.get(name) : undefined; };
 const deps = {
   familiarOf, vmFor, approvals, ask, github: githubClient({ token: getGhToken() }),
   send: piPost, update: (name, patch) => store.update(name, patch), alert, logDir, secrets,
+  notify: (name, text) => notify(name, text),
 };
 
 // The familiar image (lib/image.mjs) when it fits this durable-harness; else durable-harness's plain base.
@@ -177,6 +180,18 @@ const agentOf = (rec) => agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.m
 // The first agent always: the World still holds its runs' queue messages, and with no agent to take them
 // durable-harness redelivers them every 5 s for good.
 agentFor({ name: LEGACY_AGENT, spec: main.spec, vcpus: DEFAULT_VCPUS });
+// A session replays its model calls against the instructions and tools of this process. A change to either
+// (a tool description, the prompt, durable-harness) fails each live session on its next replay ("model:N
+// replayed with a different context"), as gtmeng-5140 and gtmeng-3811 did. So a familiar records the
+// fingerprint it was made with, and the driver refuses to start while a live one has another.
+const toolDefs = [...createCodingTools(boxFor(DEFAULT_VCPUS)), reportTool(deps), requestPublishTool(deps)]
+  .map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema ?? t.parameters ?? null }));
+const CONTEXT_HASH = createHash('sha256').update(JSON.stringify({ dh: DH_VERSION, instructions: instructions(), tools: toolDefs })).digest('hex').slice(0, 16);
+const stale = store.list().filter((r) => ACTIVE_STATUSES.has(r.status) && r.sessionId && !r.cleaned && r.contextHash !== CONTEXT_HASH);
+if (stale.length && process.env.REMOTE_FAMILIAR_FORCE !== '1') {
+  log(`refusing to start: ${stale.map((r) => r.name).join(', ')} run with other instructions or tools (context ${stale.map((r) => r.contextHash ?? 'unrecorded').join(', ')}, this driver ${CONTEXT_HASH}). Let them finish and restart, or run the driver they were made with; REMOTE_FAMILIAR_FORCE=1 fails them.`);
+  process.exit(5);
+}
 // Cleaned ones too: a deleted VM does not end the run, and its queue messages still need their agent.
 for (const rec of store.list()) if (rec.sessionId) {
   try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
@@ -186,7 +201,7 @@ await world.start?.();
 log(`driver ${process.pid} up: default model ${main.spec}, ${DEFAULT_VCPUS} vCPU, review ${reviewer.spec}, world ${P.world}`);
 
 // ---- per-familiar watch: log, status, fallback report ----
-const ACTIVE = new Set(['starting', 'running', 'waiting-approval']);
+const ACTIVE = ACTIVE_STATUSES;
 const watching = new Set();
 
 function heartbeat(rec, live = true) {
@@ -218,6 +233,12 @@ async function finish(name, lastText, idleAt) {
     // Without the log, fall back to time: a message delivered after the idle is likely unanswered.
     log(`inspect ${name}: ${e.message}`);
     if ((rec.messages ?? []).some((m) => m.at > idleAt)) return false;
+  }
+  // A publish waiting for approval: the familiar ended its turn as told; the result wakes it (notify).
+  if (rec.lastPublish?.status === 'pending') {
+    rec = store.update(name, { status: 'waiting-approval' });
+    familiarLog(name, `[driver] waiting for approval ${rec.lastPublish.approval}`);
+    return true;
   }
   if (!rec.reported && rec.summoner) {
     const body = `Remote familiar ${name} (${rec.repo}) went idle without calling report. Its last message:\n\n${(lastText || '(no text)').slice(-4000)}`;
@@ -279,10 +300,12 @@ async function deliverNow(name) {
     const rec = store.get(name);
     const sender = message.from?.name ?? 'unknown';
     const route = routeFor(rec);
-    if (route === 'drop') {
+    const outdated = route !== 'drop' && rec.contextHash !== CONTEXT_HASH;
+    if (route === 'drop' || outdated) {
       consume(path);
       const back = message.replyTo ?? (message.from?.kind === 'session' ? message.from.address : undefined);
-      if (back) piPost(back, `rfam:${name}`, `Remote familiar ${name} has no session any more (its sandbox was cleaned), so your message was not delivered.`).catch(() => {});
+      const why = outdated ? 'was made by an older driver (other instructions or tools), and waking it would fail its session' : 'has no session any more (its sandbox was cleaned)';
+      if (back) piPost(back, `rfam:${name}`, `Remote familiar ${name} ${why}, so your message was not delivered. Start a new familiar for more work.`).catch(() => {});
       familiarLog(name, `[driver] dropped a message from ${sender}: no session`);
       continue;
     }
@@ -302,6 +325,21 @@ async function deliverNow(name) {
   }
 }
 const deliver = (name) => serial(name, () => deliverNow(name));
+
+/** The driver's own word to a familiar (a publish result): into the running turn, or a new turn. */
+function notify(name, text) {
+  return serial(name, async () => {
+    const rec = store.get(name);
+    const route = routeFor(rec);
+    if (route === 'drop') { familiarLog(name, `[driver] no session for: ${text.slice(0, 200)}`); return; }
+    const kind = route === 'steer' && rec.status !== 'waiting-approval' ? 'steer' : 'prompt';
+    await agentOf(rec).send(rec.sessionId, text, kind);
+    if (kind === 'prompt') store.update(name, { status: 'running', reported: false });
+    familiarLog(name, `[driver] ${kind}: ${text.slice(0, 300)}`);
+    heartbeat(store.get(name));
+    watch(name);
+  });
+}
 const inboxes = new Map();
 function watchInboxes() {
   for (const rec of store.list()) {
@@ -356,7 +394,7 @@ async function startFamiliar(req) {
     }
   }
   const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
-  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
+  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, contextHash: CONTEXT_HASH, status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(repo);
     const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
@@ -377,6 +415,10 @@ async function startFamiliar(req) {
 
 // Recover: re-watch familiars that were active when the driver stopped.
 for (const rec of store.list()) if (ACTIVE.has(rec.status) && rec.sessionId) watch(rec.name);
+// Publishes that waited for approval when the driver stopped.
+for (const rec of store.list()) if (rec.lastPublish?.status === 'pending' && rec.sessionId && !rec.cleaned) {
+  resumePublish(deps, rec).then(() => log(`resumed the publish of ${rec.name}`), (e) => log(`resume publish ${rec.name}: ${e?.stack ?? e}`));
+}
 
 let stopping = false;
 let ticks = 0;

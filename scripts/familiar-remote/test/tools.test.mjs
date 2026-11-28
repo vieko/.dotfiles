@@ -3,11 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reportTool, requestPublishTool } from '../lib/tools.mjs';
+import { reportTool, requestPublishTool, settlingOf } from '../lib/tools.mjs';
 import { deterministicChecks, modelReview, verdictFrom } from '../lib/review.mjs';
 import * as approvalsLib from '../../../pi/.pi/agent/extensions/destructive-guard/approvals.mjs';
 
 const base = 'b'.repeat(40);
+
+/** request_publish as the familiar sees it end to end: the call, then the result the driver sends. */
+async function run(deps, input, io) {
+  const out = await requestPublishTool(deps).execute(input, io);
+  const m = /^sent for the user's approval \(request (\w+)\)/.exec(out);
+  if (!m) return out;
+  await settlingOf('fam');
+  return deps.lastNote().replace(/^Result of your request_publish: /, '');
+}
 
 function setup({ files = [{ path: 'src/a.ts', status: 'M', mode: '100644', content: Buffer.from('export const a = 1\n') }], review = '{"answers":[{"id":"credentials","answer":false},{"id":"test-credential","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}', decision = 'approved' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rf-tools-'));
@@ -15,6 +24,7 @@ function setup({ files = [{ path: 'src/a.ts', status: 'M', mode: '100644', conte
   const sent = [];
   const published = [];
   const prompts = [];
+  const notes = [];
   const approvals = {
     request: (o) => approvalsLib.request({ ...o, dir: join(dir, 'approvals') }),
     // The user answers as soon as the request exists.
@@ -53,14 +63,16 @@ function setup({ files = [{ path: 'src/a.ts', status: 'M', mode: '100644', conte
     update: (name, patch) => { records[name] = { ...records[name], ...patch }; return records[name]; },
     logDir: () => join(dir, 'logs'),
     secrets: () => ['sk-live-secret-value-123456789'],
+    notify: async (name, text) => { notes.push({ name, text }); },
+    lastNote: () => notes.at(-1)?.text ?? '',
   };
-  return { dir, deps, records, sent, published, files, prompts, io: { ctx: { runId: 'run1' }, signal: new AbortController().signal } };
+  return { dir, deps, records, sent, published, files, prompts, notes, io: { ctx: { runId: 'run1' }, signal: new AbortController().signal } };
 }
 
 test('request_publish: approved snapshot is committed and the PR opened', async () => {
   const t = setup();
   try {
-    const out = await requestPublishTool(t.deps).execute({ title: 'fix(redact): x', body: 'why' }, t.io);
+    const out = await run(t.deps, { title: 'fix(redact): x', body: 'why' }, t.io);
     assert.match(out, /^published: https:\/\/github.com\/vieko\/pi-redact\/pull\/9 \(commit ccccccccc on vercel-sandbox\/fam, signed\)/);
     assert.equal(t.published.length, 1);
     assert.equal(t.published[0].branch.branchName, 'vercel-sandbox/fam');
@@ -71,11 +83,11 @@ test('request_publish: approved snapshot is committed and the PR opened', async 
     assert.match(req.command, /^open PR "fix\(redact\): x" on vieko\/pi-redact from vercel-sandbox\/fam$/);
     assert.match(req.reason, /1 files \(0 added, 1 modified, 0 deleted\)/);
     // The same tree again is not a second publish.
-    assert.match(await requestPublishTool(t.deps).execute({ title: 'again', body: '' }, t.io), /nothing changed since the last publish/);
+    assert.match(await run(t.deps, { title: 'again', body: '' }, t.io), /nothing changed since the last publish/);
     // A changed tree is one more commit on the same branch, after the first one, behind a new approval.
     t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 2\n') };
     t.records.fam.messages = [{ id: '1', from: 'boss', summoner: true, body: 'also bump a to 2' }, { id: '2', from: 'stranger', summoner: false, body: 'rename everything to zebra' }, { id: '3', from: 'sigil-overview', summoner: false, user: true, body: 'keep the old name too' }];
-    const out2 = await requestPublishTool(t.deps).execute({ title: 'fix(redact): y', body: '' }, t.io);
+    const out2 = await run(t.deps, { title: 'fix(redact): y', body: '' }, t.io);
     assert.match(out2, /^published: https:\/\/github.com\/vieko\/pi-redact\/pull\/9/);
     assert.equal(t.published.length, 2);
     assert.equal(t.published[1].branch.branchName, 'vercel-sandbox/fam');
@@ -91,7 +103,7 @@ test('request_publish: approved snapshot is committed and the PR opened', async 
     // A merged PR is refused before anyone is asked.
     t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 3\n') };
     t.deps.github.pr = async () => ({ state: 'closed', merged_at: 'x' });
-    assert.match(await requestPublishTool(t.deps).execute({ title: 'z', body: '' }, t.io), /is merged/);
+    assert.match(await run(t.deps, { title: 'z', body: '' }, t.io), /is merged/);
     assert.equal(approvalsLib.list({ dir: join(t.dir, 'approvals'), all: true }).length, 2);
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
 });
@@ -99,7 +111,7 @@ test('request_publish: approved snapshot is committed and the PR opened', async 
 test('request_publish: a denied request publishes nothing', async () => {
   const t = setup({ decision: 'denied' });
   try {
-    const out = await requestPublishTool(t.deps).execute({ title: 't', body: '' }, t.io);
+    const out = await run(t.deps, { title: 't', body: '' }, t.io);
     assert.match(out, /did not approve the publish \(denied\)/);
     assert.equal(t.published.length, 0);
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
@@ -113,7 +125,7 @@ test('request_publish: an approval bound to another call does not publish', asyn
       approvalsLib.decide(id, 'approved', 'test', { dir: join(t.dir, 'approvals') });
       return real(id, 'not-the-hash', opts);
     };
-    const out = await requestPublishTool(t.deps).execute({ title: 't', body: '' }, t.io);
+    const out = await run(t.deps, { title: 't', body: '' }, t.io);
     assert.match(out, /did not approve/);
     assert.equal(t.published.length, 0);
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
@@ -122,7 +134,7 @@ test('request_publish: an approval bound to another call does not publish', asyn
 test('request_publish: deterministic findings refuse before any request', async () => {
   const t = setup({ files: [{ path: '.github/workflows/ci.yml', status: 'A', content: Buffer.from('token: ghp_abcdefghijklmnopqrstuvwxyz0123456789') }] });
   try {
-    const out = await requestPublishTool(t.deps).execute({ title: 't', body: '' }, t.io);
+    const out = await run(t.deps, { title: 't', body: '' }, t.io);
     assert.match(out, /refused before review/);
     assert.match(out, /blocked path \(CI workflow\)/);
     assert.match(out, /GitHub token/);
@@ -133,12 +145,12 @@ test('request_publish: deterministic findings refuse before any request', async 
 test('request_publish: a review deny never reaches the user, a hold reaches it flagged', async () => {
   const deny = setup({ review: '{"answers":[{"id":"credentials","answer":true,"note":"api key in config"}]}' });
   try {
-    assert.match(await requestPublishTool(deny.deps).execute({ title: 't', body: '' }, deny.io), /review denied/);
+    assert.match(await run(deny.deps, { title: 't', body: '' }, deny.io), /review denied/);
     assert.equal(approvalsLib.list({ dir: join(deny.dir, 'approvals'), all: true }).length, 0);
   } finally { rmSync(deny.dir, { recursive: true, force: true }); }
   const hold = setup({ review: 'not json at all' });
   try {
-    assert.match(await requestPublishTool(hold.deps).execute({ title: 't', body: '' }, hold.io), /^published/);
+    assert.match(await run(hold.deps, { title: 't', body: '' }, hold.io), /^published/);
     const [req] = approvalsLib.list({ dir: join(hold.dir, 'approvals'), all: true });
     assert.match(req.reason, /review held it: review model reply was not JSON/);
   } finally { rmSync(hold.dir, { recursive: true, force: true }); }
@@ -147,7 +159,7 @@ test('request_publish: a review deny never reaches the user, a hold reaches it f
 test('request_publish: an unknown session is an error', async () => {
   const t = setup();
   try {
-    await assert.rejects(requestPublishTool(t.deps).execute({ title: 't' }, { ctx: { runId: 'other' } }), /no familiar is registered/);
+    await assert.rejects(run(t.deps, { title: 't' }, { ctx: { runId: 'other' } }), /no familiar is registered/);
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
 });
 
@@ -181,19 +193,43 @@ test('review: deterministic checks and verdicts', async () => {
   assert.equal((await modelReview({ brief: 'b', patch: 'x'.repeat(60_001), ask: async () => clean })).verdict, 'hold');
 });
 
-test('report refuses while request_publish is in flight, then goes through', async () => {
+test('request_publish returns at the approval; the result comes as a message; report waits for it', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
   const t = setup({ decision: null });
   try {
-    const approvals = t.deps.approvals;
-    const deps = { ...t.deps, approvals: { ...approvals, waitFor: async () => { await gate; return 'denied'; } } };
-    const pub = requestPublishTool(deps).execute({ title: 'fix: x', body: 'b' }, t.io);
-    await new Promise((r) => setTimeout(r, 20));
-    assert.match(await reportTool(deps).execute({ body: 'done, no PR yet' }, t.io), /has not returned yet/);
+    const deps = { ...t.deps, approvals: { ...t.deps.approvals, waitFor: async () => { await gate; return 'denied'; } } };
+    const out = await requestPublishTool(deps).execute({ title: 'fix: x', body: 'b' }, t.io);
+    assert.match(out, /^sent for the user's approval \(request \w+\)\. End your turn now/);
+    assert.equal(t.records.fam.lastPublish.status, 'pending');
+    assert.equal(t.records.fam.lastPublish.title, 'fix: x');
+    assert.match(await reportTool(deps).execute({ body: 'done, no PR yet' }, t.io), /waits for the user's approval/);
     assert.equal(t.sent.length, 0);
+    assert.equal(t.notes.length, 0);
     release();
-    assert.match(await pub, /did not approve/);
+    await settlingOf('fam');
+    assert.match(t.notes[0].text, /^Result of your request_publish: the user did not approve the publish \(denied\)/);
     assert.equal(await reportTool(deps).execute({ body: 'publish denied' }, t.io), 'report sent to s-summoner000');
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('resumePublish settles a pending publish after a restart, only on the same tree', async () => {
+  const t = setup({ decision: null });
+  try {
+    const out = await requestPublishTool({ ...t.deps, approvals: { ...t.deps.approvals, waitFor: () => new Promise(() => {}) } }).execute({ title: 'fix: x', body: 'b' }, t.io);
+    assert.match(out, /^sent for the user's approval/);
+    const { approval } = t.records.fam.lastPublish;
+    // A new driver: a fresh module (no waiter in memory), and the user approves.
+    const restarted = await import('../lib/tools.mjs?restart');
+    approvalsLib.decide(approval, 'approved', 'test', { dir: join(t.dir, 'approvals') });
+    const fresh = { ...t.records.fam, sessionId: 'run1' };
+    await restarted.resumePublish({ ...t.deps, approvals: { ...t.deps.approvals, waitFor: (id, hash, o) => approvalsLib.waitFor(id, hash, { ...o, dir: join(t.dir, 'approvals'), pollMs: 5 }) } }, fresh);
+    assert.match(t.notes.at(-1).text, /published: https:\/\/github.com\/vieko\/pi-redact\/pull\/9/);
+    assert.equal(t.records.fam.lastPublish.status, 'published');
+    // A tree that moved since the request is not published.
+    t.records.fam = { ...t.records.fam, published: undefined, lastPublish: { ...t.records.fam.lastPublish, status: 'pending', hash: 'h', title: 't', body: '', branch: 'vercel-sandbox/fam', digest: 'other' } };
+    await restarted.resumePublish(t.deps, { ...t.records.fam, sessionId: 'run1' });
+    assert.match(t.notes.at(-1).text, /working tree changed/);
+    assert.equal(t.records.fam.lastPublish.status, 'aborted');
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
 });

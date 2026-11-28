@@ -51,8 +51,11 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   `remote-familiar driver install`) runs the agent loop and model calls on
   this host; the VM gets no credentials. The familiar publishes through
   `request_publish`: checks, a review model that can only hold or deny,
-  then the approval inbox; after approval the driver commits on
-  `vercel-sandbox/<name>` with GitHub-signed commits and opens the PR.
+  then the approval inbox. The call returns once you are asked, and the
+  familiar ends its turn; after approval the driver commits on
+  `vercel-sandbox/<name>` (or the `-b` branch) with GitHub-signed commits,
+  opens the PR, and sends the familiar the result as a new turn. A wait
+  for approval survives a driver restart.
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card
