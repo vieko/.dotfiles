@@ -7,7 +7,7 @@
 // it stays "model running" until something drives it again.
 
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from
 import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO } from './lib/publish.mjs';
 import { basicAuth, policyFor } from './lib/network.mjs';
+import { imageStatus, REGION } from './lib/image.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
 import { claim, consume, formatDelivery, routeFor, senderOf, watchInbox } from './lib/inbox.mjs';
 
@@ -126,8 +127,16 @@ const deps = {
   send: piPost, update: (name, patch) => store.update(name, patch), alert, logDir, secrets,
 };
 
+// The familiar image (lib/image.mjs) when it fits this durable-harness; else durable-harness's plain base.
+const DH_VERSION = JSON.parse(readFileSync(join(here, 'node_modules', 'durable-harness', 'package.json'), 'utf8')).version;
+const image = imageStatus(readJson(P.image), { dhVersion: DH_VERSION });
+log(image.ok ? `image ${image.snapshot} (C toolchain)` : `image: the plain base (${image.reason}); run \`remote-familiar image build\``);
 const boxFor = (vcpus) => sandbox({
   vcpus,
+  region: REGION,
+  ...(image.ok ? { image: { snapshot: image.snapshot } } : {}),
+  // Billed by the bytes used; vercel/gtm's node_modules alone is 6 GB. An existing Drive keeps its size.
+  driveSize: 32 * 1024 ** 3,
   idleMs: 10 * 60_000,
   commandTimeoutMs: 20 * 60_000,
   // Called on every attach: a private repo's familiar gets git read access to that repo only (lib/network.mjs).
@@ -365,7 +374,7 @@ const tick = async () => {
   for (const rec of store.list()) if (rec.address) await deliver(rec.name);
   // pi-post heartbeats every 30 s; the overview calls a record stale after 3 minutes.
   if (ticks++ % 15 === 0) {
-    writeJson(P.driver, { pid: process.pid, model: main.spec, review: reviewer.spec, lastSeen: Date.now() });
+    writeJson(P.driver, { pid: process.pid, model: main.spec, review: reviewer.spec, image: image.ok ? image.snapshot : null, lastSeen: Date.now() });
     for (const rec of store.list()) if (ACTIVE.has(rec.status)) heartbeat(rec);
   }
 };

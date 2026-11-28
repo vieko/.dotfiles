@@ -11,6 +11,7 @@
 //                                         summoner session gets the summoner stamp)
 //   remote-familiar clean <name>          delete the familiar's VM and Drive
 //   remote-familiar driver install|uninstall|status|run
+//   remote-familiar image build|status     the VM image with a C toolchain (build restarts the driver)
 //
 // The driver (driver.mjs, a launchd agent) does the work; this CLI only
 // writes start requests and reads state. The familiar reports to the
@@ -22,7 +23,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { familiarStore, paths, readJson, requestQueue, NAME } from './lib/state.mjs';
+import { familiarStore, paths, readJson, requestQueue, writeJson, NAME } from './lib/state.mjs';
+import { buildImage, imageStatus } from './lib/image.mjs';
 import { parseModelSpec, parseVcpus } from './lib/model.mjs';
 import { REPO } from './lib/publish.mjs';
 import { vercelLogin } from './lib/auth.mjs';
@@ -195,7 +197,34 @@ switch (cmd) {
     } else die('driver install|uninstall|status|run', 2);
     break;
   }
+  case 'image': {
+    const sub = args[0];
+    const dhVersion = JSON.parse(readFileSync(join(here, 'node_modules', 'durable-harness', 'package.json'), 'utf8')).version;
+    if (sub === 'status') {
+      const rec = readJson(P.image);
+      const st = imageStatus(rec, { dhVersion });
+      const used = readJson(P.driver)?.image;
+      process.stdout.write(st.ok ? `image ${st.snapshot}, built ${new Date(rec.builtAt).toLocaleString()} (${rec.packages.join(', ')})\n` : `no usable image: ${st.reason}\n`);
+      process.stdout.write(`driver uses: ${used ?? 'the plain base'}\n`);
+      if (!st.ok || used !== st.snapshot) process.exitCode = 1;
+    } else if (sub === 'build') {
+      const login = await vercelLogin();
+      if (!login.ok) die(login.message, 3);
+      process.chdir(here); // OIDC resolves the project from the .vercel link here
+      const { Sandbox } = await import('@vercel/sandbox');
+      const { prepareSandboxBase } = await import('durable-harness/sandbox');
+      const rec = await buildImage({ Sandbox, prepareSandboxBase, dhVersion, log: (l) => process.stderr.write(`${l}\n`) });
+      writeJson(P.image, rec);
+      process.stdout.write(`built ${rec.snapshotId}\n`);
+      // The driver reads the image at start; a restart is safe (sessions resume from the World).
+      if (existsSync(PLIST)) {
+        const r = spawnSync('launchctl', ['kickstart', '-k', `${domain}/${LABEL}`], { encoding: 'utf8' });
+        process.stdout.write(r.status === 0 ? 'driver restarted\n' : `restart the driver yourself: ${r.stderr.trim()}\n`);
+      } else process.stdout.write('restart the driver to use it\n');
+    } else die('image build|status', 2);
+    break;
+  }
   default:
-    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 14).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n").slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
     if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 2;
 }
