@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // remote-familiar -- summon and watch familiars that run in Vercel Sandbox VMs.
 //
-//   remote-familiar start -r owner/repo [-n name] [-m model] <brief-path | ->
+//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] <brief-path | ->
+//                                         -m: alias or provider/model[:effort] (default: the
+//                                         driver's REMOTE_FAMILIAR_MODEL, fable); -c: 1|2|4|8 (default 4)
 //   remote-familiar list [--json]
 //   remote-familiar show <name>
 //   remote-familiar send <name> <text | ->  steer it, or give a done one new work
@@ -21,7 +23,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, readJson, requestQueue, NAME } from './lib/state.mjs';
-import { parseModelSpec } from './lib/model.mjs';
+import { parseModelSpec, parseVcpus } from './lib/model.mjs';
 import { REPO } from './lib/publish.mjs';
 import { vercelLogin } from './lib/auth.mjs';
 
@@ -89,11 +91,14 @@ switch (cmd) {
   case 'start': {
     const repo = flag('-r');
     const model = flag('-m');
+    const vcpusArg = flag('-c');
     let name = flag('-n');
     const briefPath = args[0];
     if (!repo || !REPO.test(repo)) die('give the repository with -r owner/repo', 2);
     if (!briefPath) die('give a brief path, or - for stdin', 2);
-    if (model) parseModelSpec(model);
+    if (model) try { parseModelSpec(model); } catch (e) { die(e.message, 2); }
+    let vcpus;
+    try { vcpus = parseVcpus(vcpusArg); } catch (e) { die(e.message, 2); }
     const brief = briefPath === '-' ? readFileSync(0, 'utf8') : readFileSync(resolve(briefPath), 'utf8');
     if (!brief.trim()) die('the brief is empty', 2);
     name ??= slug(briefPath === '-' ? repo.split('/')[1] : briefPath.split('/').pop());
@@ -103,12 +108,12 @@ switch (cmd) {
     const login = await vercelLogin();
     if (!login.ok) die(login.message, 3);
     const summoner = process.env.PI_SESSION_ADDRESS;
-    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(summoner ? { summoner } : {}) });
+    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(summoner ? { summoner } : {}) });
     // Summon ledger, shared with summon-familiar.sh and summon-golem.sh.
     const ledger = join(homedir(), 'scratch', 'logs', 'summons.log');
     mkdirSync(dirname(ledger), { recursive: true });
     const stamp = execFileSync('date', ['+%Y-%m-%dT%H:%M:%S%z'], { encoding: 'utf8' }).trim();
-    appendFileSync(ledger, `${stamp} kind=familiar lane=remote vessel=${model ?? 'driver'} window=rfam-${name} repo=${repo}${summoner ? ` by=${summoner}` : ''}${briefPath !== '-' ? ` brief=${resolve(briefPath)}` : ''}\n`);
+    appendFileSync(ledger, `${stamp} kind=familiar lane=remote vessel=${model ?? 'driver'}${vcpus ? ` vcpus=${vcpus}` : ''} window=rfam-${name} repo=${repo}${summoner ? ` by=${summoner}` : ''}${briefPath !== '-' ? ` brief=${resolve(briefPath)}` : ''}\n`);
     let rec;
     for (let i = 0; i < 60 && !(rec = familiarStore(P.root).get(name))?.sessionId; i++) {
       if (rec?.status === 'failed') break;
@@ -116,7 +121,7 @@ switch (cmd) {
     }
     if (!rec) die(`the driver did not take the request in 60 s; see ${DRIVER_LOG}`, 4);
     if (rec.status === 'failed') die(`the driver refused ${name}: ${rec.error}`, 4);
-    process.stdout.write(`summoned: remote familiar ${name} on ${repo}, model ${rec.model}\n`);
+    process.stdout.write(`summoned: remote familiar ${name} on ${repo}, model ${rec.model}, ${rec.vcpus ?? 4} vCPU\n`);
     process.stdout.write(`session: ${rec.sessionId} (pi-post ${rec.address}, sandbox ${rec.sandbox})\n`);
     process.stdout.write(`log: ~/scratch/logs/rfam-${name}.log\n`);
     process.stdout.write(summoner ? `report: to ${summoner} over pi-post\n` : 'report: no PI_SESSION_ADDRESS, the report stays in the familiar record\n');

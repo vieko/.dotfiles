@@ -60,3 +60,26 @@ export function resolveModel(spec, sources = {}) {
   if (!model) throw new Error(`no gateway model ${id} in the installed pi catalog or the pinned pi-ai catalog`);
   return { model: { ...model }, thinkingLevel, spec: `${id}:${thinkingLevel}` };
 }
+
+/** Vercel Sandbox sizes. 4 is the default; gtm needs 8. */
+export const VCPUS = [1, 2, 4, 8];
+export const DEFAULT_VCPUS = 4;
+
+/** `-c 8` -> 8; undefined stays undefined (the driver's default). */
+export function parseVcpus(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(v);
+  if (!VCPUS.includes(n)) throw new Error(`vCPUs must be one of ${VCPUS.join('|')}, got ${v}`);
+  return n;
+}
+
+/** The first agent's name. Sessions started before per-familiar models carry it, so it stays theirs. */
+export const LEGACY_AGENT = 'remote-familiar';
+
+/**
+ * The durable-harness agent name for a resolved model spec and a VM size. A session's run records its agent's
+ * name and the driver routes its queue messages by it, so the name must stay the same for the same pair.
+ */
+export function agentName(spec, vcpus) {
+  return `remote-familiar-${String(spec).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}-${vcpus}vcpu`;
+}

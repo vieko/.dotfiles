@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addressOf, familiarStore, registerSession, requestQueue } from '../lib/state.mjs';
-import { findInCatalog, parseModelSpec, resolveModel } from '../lib/model.mjs';
+import { agentName, findInCatalog, LEGACY_AGENT, parseModelSpec, parseVcpus, resolveModel } from '../lib/model.mjs';
 
 test('requests queue in order and are taken once', () => {
   const root = mkdtempSync(join(tmpdir(), 'rf-state-'));
@@ -54,4 +54,13 @@ test('vercel login minutes', async () => {
   assert.equal(minutesLeft({ token: 't' }), Infinity);
   assert.equal(minutesLeft({ token: 't', expiresAt: new Date(10 * 60_000) }, 0), 10);
   assert.equal(minutesLeft({ token: 't', expiresAt: new Date(0) }, 60_000), 0);
+});
+
+test('vCPUs and agent names: a stable name per model and size, never the legacy one', () => {
+  assert.equal(parseVcpus(undefined), undefined);
+  assert.equal(parseVcpus('8'), 8);
+  assert.throws(() => parseVcpus('3'), /1\|2\|4\|8/);
+  assert.equal(agentName('anthropic/claude-fable-5.2:high', 4), 'remote-familiar-anthropic-claude-fable-5-2-high-4vcpu');
+  assert.equal(agentName('openai/gpt-6.2-sol:high', 8), 'remote-familiar-openai-gpt-6-2-sol-high-8vcpu');
+  assert.notEqual(agentName('anthropic/claude-fable-5.2:high', 4), LEGACY_AGENT);
 });
