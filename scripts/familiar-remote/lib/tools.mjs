@@ -11,9 +11,17 @@ import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePa
 
 export const REPO_DIR = '/workspace/repo';
 
-// Familiars with a request_publish call in flight. A model can call report in the same turn, in parallel,
-// and then reports "no PR" before the publish returns (seen with haiku), so report waits its turn.
+// Familiars with a request_publish call in flight, before it reaches the approval. A model can call report in the
+// same turn, in parallel, and then reports "no PR" before the publish returns (seen with haiku), so report waits
+// its turn. After the request, `lastPublish.status === 'pending'` keeps report waiting until the result arrives.
 const publishing = new Set();
+
+// The approval wait does not run inside the tool call: a durable-harness drive ends after a few minutes, and a
+// call still open then is cut off as "interrupted" (GTMENG-5140's first publish). request_publish returns once the
+// user is asked; the driver waits, publishes, and hands the familiar the result as a new message (`deps.notify`).
+const settling = new Map();
+/** The background publish of a familiar, for tests and the driver's shutdown. */
+export const settlingOf = (name) => settling.get(name);
 
 /**
  * @typedef {{ name: string, address: string, repo: string, brief: string, summoner?: string }} Familiar
@@ -29,6 +37,7 @@ const publishing = new Set();
  *   logDir: (name: string) => string,
  *   secrets?: () => string[],
  *   waitMs?: number,
+ *   notify: (name: string, text: string) => Promise<void>,
  * }} Deps
  */
 
@@ -52,6 +61,7 @@ export function reportTool(deps) {
       const body = String(input?.body ?? '').slice(0, 6000);
       if (!body.trim()) return 'error: the report is empty';
       if (publishing.has(familiar.name)) return 'error: not sent. Your request_publish call has not returned yet, so this report cannot know its result. Wait for request_publish to return, then call report again with its result.';
+      if (familiar.lastPublish?.status === 'pending') return 'error: not sent. Your publish waits for the user\'s approval, so this report cannot know its result. End your turn now; the driver sends you the result as a message, and you report then.';
       if (!familiar.summoner) {
         deps.update(familiar.name, { reported: true, report: body });
         return 'no summoner to report to; the report is saved with the familiar';
@@ -68,7 +78,7 @@ export function requestPublishTool(deps) {
   return {
     name: 'request_publish',
     label: 'Request publish',
-    description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call waits for the user's answer, up to 30 minutes. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
+    description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call returns once the user is asked; end your turn then. The result (PR URL, or why not) comes later as a message from the driver, and you report after it. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -147,22 +157,64 @@ export function requestPublishTool(deps) {
         head: snapshot.digest,
         waitMs: deps.waitMs,
       });
-      deps.update(familiar.name, { lastPublish: { status: 'pending', approval: req.id, patch: patchPath, review: review.verdict } });
+      // Enough to settle it again from the sandbox after a driver restart (`resumePublish`).
+      deps.update(familiar.name, { lastPublish: { status: 'pending', approval: req.id, hash: req.hash, patch: patchPath, review: review.verdict, title, body, branch, digest: snapshot.digest } });
       deps.alert?.(req.id);
-      const answer = await deps.approvals.waitFor(req.id, req.hash, { signal: io?.signal });
-      if (answer !== 'approved') {
-        deps.update(familiar.name, { lastPublish: { status: answer, approval: req.id, patch: patchPath } });
-        return `the user did not approve the publish (${answer}). Nothing was pushed.`;
-      }
-      try {
-        const published = previous
-          ? await updatePublished({ github: deps.github, repo: familiar.repo, previous, snapshot, title, body, baseContent })
-          : await publishSnapshot({ github: deps.github, repo: familiar.repo, branch, snapshot, title, body });
-        deps.update(familiar.name, { published, lastPublish: { status: 'published', approval: req.id, patch: patchPath } });
-        return `published: ${published.pr} (commit ${published.commit.slice(0, 9)} on ${branch}${published.verified ? ', signed' : ', NOT verified'})`;
-      } catch (e) {
-        deps.update(familiar.name, { lastPublish: { status: 'failed', error: e.message, approval: req.id, patch: patchPath } });
-        return `approved, but publishing failed: ${e.message}`;
-      }
+      startSettle(deps, familiar, { req, patchPath, previous, snapshot, baseContent, title, body, branch });
+      return `sent for the user's approval (request ${req.id}). End your turn now and do not call report yet: the driver sends you the result as a message, then you report it.`;
   }
+}
+
+function startSettle(deps, familiar, job) {
+  const p = settle(deps, familiar, job)
+    .then((text) => deps.notify(familiar.name, `Result of your request_publish: ${text}`))
+    .catch((e) => deps.notify(familiar.name, `Result of your request_publish: the driver failed while it waited (${e.message}). Nothing was pushed; call request_publish again.`).catch(() => {}))
+    .finally(() => { if (settling.get(familiar.name) === p) settling.delete(familiar.name); });
+  settling.set(familiar.name, p);
+  return p;
+}
+
+async function settle(deps, familiar, { req, patchPath, previous, snapshot, baseContent, title, body, branch }) {
+  const answer = await deps.approvals.waitFor(req.id, req.hash, {});
+  if (answer !== 'approved') {
+    deps.update(familiar.name, { lastPublish: { status: answer, approval: req.id, patch: patchPath } });
+    return `the user did not approve the publish (${answer}). Nothing was pushed.`;
+  }
+  try {
+    const published = previous
+      ? await updatePublished({ github: deps.github, repo: familiar.repo, previous, snapshot, title, body, baseContent })
+      : await publishSnapshot({ github: deps.github, repo: familiar.repo, branch, snapshot, title, body });
+    deps.update(familiar.name, { published, lastPublish: { status: 'published', approval: req.id, patch: patchPath } });
+    return `published: ${published.pr} (commit ${published.commit.slice(0, 9)} on ${branch}${published.verified ? ', signed' : ', NOT verified'})`;
+  } catch (e) {
+    deps.update(familiar.name, { lastPublish: { status: 'failed', error: e.message, approval: req.id, patch: patchPath } });
+    return `approved, but publishing failed: ${e.message}`;
+  }
+}
+
+/**
+ * After a driver restart: take up a publish that still waits for approval. The approval binds the tree's digest, so
+ * the sandbox's tree must still match it; a changed tree drops the request and asks the familiar to call again.
+ * @param {Deps} deps
+ */
+export async function resumePublish(deps, familiar) {
+  const lp = familiar.lastPublish;
+  if (lp?.status !== 'pending' || settling.has(familiar.name)) return;
+  const drop = (why) => {
+    deps.update(familiar.name, { lastPublish: { status: 'aborted', approval: lp.approval, patch: lp.patch, error: why } });
+    return deps.notify(familiar.name, `Result of your request_publish: ${why} Nothing was pushed; call request_publish again.`);
+  };
+  if (!lp.hash || !lp.digest) return drop('the driver restarted and this request predates resuming.');
+  let snapshot;
+  let baseContent;
+  const previous = familiar.published;
+  try {
+    const vm = await deps.vmFor(familiar.sessionId);
+    snapshot = await takeSnapshot(vm, REPO_DIR);
+    if (snapshot.digest !== lp.digest) return drop('your working tree changed after you asked, so the approval no longer fits it.');
+    if (previous) baseContent = await readBaseFiles(vm, REPO_DIR, snapshot.base, restorePaths(previous, snapshot));
+  } catch (e) {
+    return drop(`the driver restarted and could not read the sandbox again (${e.message}).`);
+  }
+  return startSettle(deps, familiar, { req: { id: lp.approval, hash: lp.hash }, patchPath: lp.patch, previous, snapshot, baseContent, title: lp.title, body: lp.body, branch: lp.branch });
 }
