@@ -65,9 +65,12 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   on the tailnet at `https://phyrexia.tailc2994c.ts.net` (`tailscale
   serve`; off with `tailscale serve --https=443 off`). Each familiar gets its own model (`-m`, default fable) and VM size
   (`-c 1|2|4|8`, default 4; gtm needs 8). A private repo works too: the
-  VM firewall adds the driver's GitHub login to git clone and fetch of that
-  one repo, outside the VM, so the VM still holds no token and cannot push
-  or read other private repos (proven live on vieko/sandbox-python).
+  VM firewall adds a credential to git clone and fetch of that one repo,
+  outside the VM, so the VM still holds no token and cannot push or read
+  other private repos. For vercel/* the credential is a gh-sts read token
+  for that repo (about an hour, minted again on attach); for other owners
+  it is the driver's GitHub login. Proven live on vercel/gtm and
+  vieko/sandbox-python.
   The VMs boot from a familiar image: durable-harness's base plus a C
   toolchain, for native builds (vercel/gtm installs and type-checks).
   `remote-familiar image build` makes it again after a durable-harness
