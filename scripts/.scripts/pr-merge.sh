@@ -135,8 +135,8 @@ if (( linear && !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | hea
   # linearis returns the state name only (no type), so match final names.
   final='^(Done|Canceled|Cancelled|Duplicate|Closed|Released)$'
   for _ in {1..10}; do
-    out=$(linear issues read "$key" --fields state.name 2>/dev/null) || out=""
-    # linearis exits 0 with {"error": ...} when it has no token (an agent shell without the
+    out=$(linear issues read "$key" --fields state.name 2>&1) || out=""
+    # linearis prints {"error": ...} on stderr when it has no token (an agent shell without the
     # login env) or the issue does not exist; say which instead of guessing "not found".
     lerr=$(jq -r '.error // ""' <<<"$out" 2>/dev/null) || lerr=""
     lstate=$(jq -r '.state.name // ""' <<<"$out" 2>/dev/null) || lstate=""
