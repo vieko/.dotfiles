@@ -99,3 +99,8 @@ export function routeFor(rec) {
   if (rec.status === 'starting' || rec.status === 'running' || rec.status === 'waiting-approval') return 'steer';
   return 'wake';
 }
+
+/** Whether a delivery text is already among a session's submissions (a send that landed before a crash). */
+export function wasSubmitted(submissions, text) {
+  return (submissions ?? []).some((x) => x.kind !== 'withdraw' && x.text === text);
+}

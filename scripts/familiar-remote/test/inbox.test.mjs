@@ -73,3 +73,12 @@ test('routeFor: steer a running familiar, wake a done one, drop one with no sess
   assert.equal(routeFor({ status: 'failed' }), 'drop');
   assert.equal(routeFor(undefined), 'drop');
 });
+
+test('wasSubmitted finds a delivery that landed before a crash, by its exact text', async () => {
+  const { wasSubmitted } = await import('../lib/inbox.mjs');
+  const subs = [{ kind: 'prompt', text: 'brief' }, { kind: 'steer', text: 'Message from s-x:\n\nhi' }, { kind: 'withdraw', text: 'gone' }];
+  assert.equal(wasSubmitted(subs, 'Message from s-x:\n\nhi'), true);
+  assert.equal(wasSubmitted(subs, 'Message from s-x:\n\nhi again'), false);
+  assert.equal(wasSubmitted(subs, 'gone'), false);
+  assert.equal(wasSubmitted(undefined, 'brief'), false);
+});
