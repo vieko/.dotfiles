@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deterministicChecks, modelReview } from './review.mjs';
-import { BRANCH_PREFIX, publishSnapshot, readBaseFiles, restorePaths, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
+import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePaths, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
 
 export const REPO_DIR = '/workspace/repo';
 
@@ -68,7 +68,7 @@ export function requestPublishTool(deps) {
   return {
     name: 'request_publish',
     label: 'Request publish',
-    description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on the branch ${BRANCH_PREFIX}<your name> (a signed commit) and opens the PR. This call waits for the user's answer, up to 30 minutes. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
+    description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call waits for the user's answer, up to 30 minutes. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,7 +92,8 @@ export function requestPublishTool(deps) {
       if (!title) return 'error: give a title';
       const previous = familiar.published;
       if (previous && !previous.base) return `already published: ${previous.pr} (this PR predates updates; it cannot take more commits)`;
-      const branch = previous?.branch ?? `${BRANCH_PREFIX}${familiar.name}`;
+      const branch = previous?.branch ?? familiar.branch ?? `${BRANCH_PREFIX}${familiar.name}`;
+      if (!branchAllowed(branch)) return `error: the branch ${branch} is not one the driver publishes on`;
       let snapshot;
       let baseContent;
       try {

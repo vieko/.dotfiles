@@ -21,10 +21,11 @@ export function instructions() {
   ].join('\n');
 }
 
-export function firstPrompt({ name, repo, isPrivate = false, brief, agentsMd, repoDir }) {
+export function firstPrompt({ name, repo, isPrivate = false, branch, brief, agentsMd, repoDir }) {
   return [
     `Your name: ${name}. Repository: ${repo}${isPrivate ? ' (private: clone it with exactly this URL, and do not change the remote)' : ''}.`,
     `Clone it with: git clone https://github.com/${repo} ${repoDir}`,
+    `Your PR branch: ${branch ?? `vercel-sandbox/${name}`}. The driver creates it when it publishes; work on the cloned default branch and do not create or switch branches, whatever the repository's branch rules say.`,
     '',
     agentsMd ? `The repository AGENTS.md (default branch):\n<agents_md>\n${agentsMd}\n</agents_md>` : 'The repository has no AGENTS.md at its root on the default branch.',
     '',

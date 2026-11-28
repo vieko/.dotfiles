@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // remote-familiar -- summon and watch familiars that run in Vercel Sandbox VMs.
 //
-//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] <brief-path | ->
+//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] [-b branch] <brief-path | ->
+//                                         -b: the PR branch, under vieko/ (default vercel-sandbox/<name>)
 //                                         -m: alias or provider/model[:effort] (default: the
 //                                         driver's REMOTE_FAMILIAR_MODEL, fable); -c: 1|2|4|8 (default 4)
 //   remote-familiar list [--json]
@@ -26,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, readJson, requestQueue, writeJson, NAME } from './lib/state.mjs';
 import { buildImage, imageStatus } from './lib/image.mjs';
 import { parseModelSpec, parseVcpus } from './lib/model.mjs';
-import { REPO } from './lib/publish.mjs';
+import { REPO, branchAllowed, BRANCH_PREFIXES } from './lib/publish.mjs';
 import { vercelLogin } from './lib/auth.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +96,8 @@ switch (cmd) {
     const model = flag('-m');
     const vcpusArg = flag('-c');
     let name = flag('-n');
+    const branch = flag('-b');
+    if (branch !== undefined && !branchAllowed(branch)) die(`-b must be <prefix>/<name> under ${BRANCH_PREFIXES.join(' or ')}`, 2);
     const briefPath = args[0];
     if (!repo || !REPO.test(repo)) die('give the repository with -r owner/repo', 2);
     if (!briefPath) die('give a brief path, or - for stdin', 2);
@@ -110,7 +113,7 @@ switch (cmd) {
     const login = await vercelLogin();
     if (!login.ok) die(login.message, 3);
     const summoner = process.env.PI_SESSION_ADDRESS;
-    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(summoner ? { summoner } : {}) });
+    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(branch ? { branch } : {}), ...(summoner ? { summoner } : {}) });
     // Summon ledger, shared with summon-familiar.sh and summon-golem.sh.
     const ledger = join(homedir(), 'scratch', 'logs', 'summons.log');
     mkdirSync(dirname(ledger), { recursive: true });
@@ -225,6 +228,6 @@ switch (cmd) {
     break;
   }
   default:
-    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n").slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n").slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
     if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 2;
 }

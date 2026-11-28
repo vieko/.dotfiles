@@ -9,6 +9,11 @@ import { createHash } from 'node:crypto';
 const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 const SHA = /^[0-9a-f]{40}$/;
 export const BRANCH_PREFIX = 'vercel-sandbox/';
+// A familiar may publish on a branch it is given (`-b`), for repos with a naming rule (vercel/gtm: `vieko/gtmeng-878`).
+// Only under these prefixes, and never on a branch that exists: the driver never pushes to a branch it did not create.
+export const BRANCH_PREFIXES = [BRANCH_PREFIX, 'vieko/'];
+export const BRANCH = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]{0,80}$/;
+export const branchAllowed = (b) => BRANCH.test(b ?? '') && !b.includes('..') && BRANCH_PREFIXES.some((p) => b.startsWith(p));
 export const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** The VM script that stages the working tree against the clone's base in a scratch index and prints the raw diff. */
@@ -131,7 +136,7 @@ export function githubClient({ token, fetch = globalThis.fetch, api = 'https://a
  */
 export async function publishSnapshot({ github, repo, branch, snapshot, title, body }) {
   if (!REPO.test(repo)) throw new Error(`bad repo ${repo}`);
-  if (!branch.startsWith(BRANCH_PREFIX)) throw new Error(`branch must start with ${BRANCH_PREFIX}`);
+  if (!branchAllowed(branch)) throw new Error(`branch must be <prefix>/<name> under ${BRANCH_PREFIXES.join(' or ')}`);
   const info = await github.repo(repo);
   await github.commit(repo, snapshot.base);
   if (await github.branchExists(repo, branch)) throw new Error(`branch ${branch} already exists on ${repo}`);
