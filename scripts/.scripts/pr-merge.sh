@@ -143,7 +143,7 @@ if (( linear && !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | hea
     [[ -n "$lerr" || -z "$lstate" || "$lstate" =~ $final ]] && break
     sleep 3
   done
-  if [[ "$lerr" == *"API token"* ]]; then echo "[WARN] $key: Linear not checked: linearis has no token in this shell (LINEAR_API_TOKEN); check it and the cycle by hand"
+  if [[ "$lerr" == *"API token"* ]]; then echo "[WARN] $key: Linear not checked: no Linear token in this shell; an agent checks Done and the cycle through the Linear MCP server, a person by hand"
   elif [[ -n "$lerr" ]]; then echo "[INFO] $key: Linear says: $lerr"
   elif [[ -z "$lstate" ]]; then echo "[INFO] $key: not found in Linear (or no access); check by hand if it is an issue"
   elif [[ "$lstate" =~ $final ]]; then echo "[OK] $key: $lstate"
