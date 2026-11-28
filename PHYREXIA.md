@@ -68,6 +68,10 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   VM firewall adds the driver's GitHub login to git clone and fetch of that
   one repo, outside the VM, so the VM still holds no token and cannot push
   or read other private repos (proven live on vieko/sandbox-python).
+  The VMs boot from a familiar image: durable-harness's base plus a C
+  toolchain, for native builds (vercel/gtm installs and type-checks).
+  `remote-familiar image build` makes it again after a durable-harness
+  upgrade; until then the driver uses the plain base (`image status`).
   Code: `scripts/familiar-remote/`.
 - **Scout**: a read-only child from the `scout` tool (haiku, read-only
   tools, up to 8 tasks). It writes nothing, so it is not a construct. Its

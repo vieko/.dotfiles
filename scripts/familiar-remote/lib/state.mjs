@@ -24,6 +24,7 @@ export const paths = (root = stateDir()) => ({
   familiars: join(root, 'familiars'),
   world: join(root, 'world'),
   driver: join(root, 'driver.json'),
+  image: join(root, 'image.json'),
 });
 
 export function writeJson(path, value) {
