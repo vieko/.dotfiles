@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, registerSession, addressOf, requestQueue, readJson, writeJson, NAME } from './lib/state.mjs';
-import { resolveModel, parseModelSpec } from './lib/model.mjs';
+import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from './lib/model.mjs';
 import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO } from './lib/publish.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
@@ -25,7 +25,7 @@ process.chdir(here);
 const approvalsLib = join(here, '..', '..', 'pi', '.pi', 'agent', 'extensions', 'destructive-guard', 'approvals.mjs');
 const approvals = await import(approvalsLib);
 const { createWorld } = await import('@workflow/world-local');
-const { QUEUE_PREFIX, sandbox } = await import('durable-harness');
+const { QUEUE_PREFIX, sandbox, queueHandler } = await import('durable-harness');
 const { pi, createCodingTools } = await import('durable-harness/pi');
 const { sandboxName } = await import('durable-harness/sandbox');
 const { Sandbox } = await import('@vercel/sandbox');
@@ -69,6 +69,7 @@ const secrets = () => [gatewayKey, ghToken].filter(Boolean);
 const models = createModels();
 models.setProvider(vercelAIGatewayProvider());
 const pinned = (id) => models.getModel('vercel-ai-gateway', id);
+// The default for a familiar started without -m; each familiar records its own model.
 const MODEL_SPEC = process.env.REMOTE_FAMILIAR_MODEL || 'fable';
 const REVIEW_SPEC = process.env.REMOTE_FAMILIAR_REVIEW_MODEL || 'haiku';
 const main = resolveModel(MODEL_SPEC, { pinned });
@@ -124,27 +125,45 @@ const deps = {
 };
 
 export const NETWORK = { allow: ['github.com', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'registry.npmjs.org', 'fonts.googleapis.com', 'fonts.gstatic.com'] };
-const box = sandbox({
-  vcpus: 4,
+const boxFor = (vcpus) => sandbox({
+  vcpus,
   idleMs: 10 * 60_000,
   commandTimeoutMs: 20 * 60_000,
   network: NETWORK,
   budget: { sessionUsd: Number(process.env.REMOTE_FAMILIAR_SESSION_USD || 25), vmSeconds: Number(process.env.REMOTE_FAMILIAR_VM_SECONDS || 3 * 3600) },
 });
 const world = createWorld({ dataDir: P.world, recoverActiveRuns: true });
-const agent = pi({
-  world,
-  name: 'remote-familiar',
-  model: main.model,
-  streamFn: models.streamSimple.bind(models),
-  thinkingLevel: main.thinkingLevel,
-  getApiKey: () => getGatewayKey(),
-  instructions: instructions(),
-  tools: [...createCodingTools(box), reportTool(deps), requestPublishTool(deps)],
-});
-world.registerHandler(QUEUE_PREFIX, agent.sessions.handler);
+
+// One durable-harness agent per model and VM size, made on first use. durable-harness routes each queue
+// message to the agent whose name its run records, so every name a live session carries needs its agent
+// in this process: the ones for existing familiars are made below, before the World starts.
+const agents = new Map();
+function agentFor({ name, spec, vcpus }) {
+  let a = agents.get(name);
+  if (a) return a;
+  const m = resolveModel(spec, { pinned });
+  a = pi({
+    world,
+    name,
+    model: m.model,
+    streamFn: models.streamSimple.bind(models),
+    thinkingLevel: m.thinkingLevel,
+    getApiKey: () => getGatewayKey(),
+    instructions: instructions(),
+    tools: [...createCodingTools(boxFor(vcpus)), reportTool(deps), requestPublishTool(deps)],
+  });
+  agents.set(name, a);
+  log(`agent ${name}: ${m.spec}, ${vcpus} vCPU`);
+  return a;
+}
+/** A familiar's agent: its recorded one, or the first agent for familiars started before per-familiar models. */
+const agentOf = (rec) => agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.model ?? main.spec, vcpus: rec.vcpus ?? DEFAULT_VCPUS }).sessions;
+for (const rec of store.list()) if (rec.sessionId && !rec.cleaned) {
+  try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
+}
+world.registerHandler(QUEUE_PREFIX, queueHandler(world));
 await world.start?.();
-log(`driver ${process.pid} up: model ${main.spec}, review ${reviewer.spec}, world ${P.world}`);
+log(`driver ${process.pid} up: default model ${main.spec}, ${DEFAULT_VCPUS} vCPU, review ${reviewer.spec}, world ${P.world}`);
 
 // ---- per-familiar watch: log, status, fallback report ----
 const ACTIVE = new Set(['starting', 'running', 'waiting-approval']);
@@ -165,7 +184,7 @@ function serial(name, fn) {
 
 /** Unplaced messages in the session log: a steer or prompt that came in as the turn ended, so another turn follows. */
 async function pendingSubmissions(sessionId) {
-  const st = await agent.sessions.inspect(sessionId);
+  const st = await agentOf(familiarOf(sessionId) ?? {}).inspect(sessionId);
   return st.submissions.filter((x) => ['prompt', 'steer', 'followUp'].includes(x.kind) && !st.placed.has(x.id) && !st.withdrawn.has(x.id)).length;
 }
 
@@ -200,7 +219,7 @@ async function watch(name) {
     let worked = false;
     const opts = rec.cursor ? { cursor: rec.cursor } : { startIndex: 0 };
     let n = 0;
-    for await (const { value, cursor } of agent.sessions.liveEntries(rec.sessionId, opts)) {
+    for await (const { value, cursor } of agentOf(rec).liveEntries(rec.sessionId, opts)) {
       const e = /** @type {any} */ (value);
       if (e.type === 'text') text += e.delta ?? e.text ?? '';
       if (e.type === 'tool_start') {
@@ -251,7 +270,7 @@ async function deliverNow(name) {
     // At-least-once, as pi-post is: a crash after the send and before the consume delivers it twice.
     // (A caller identity would dedupe it, but the Pi sessions run ahead, which identities do not allow.)
     if ((rec.messages ?? []).some((m) => m.id === message.id)) { consume(path); continue; }
-    await agent.sessions.send(rec.sessionId, formatDelivery(message, { parent: rec.summoner }), kind);
+    await agentOf(rec).send(rec.sessionId, formatDelivery(message, { parent: rec.summoner }), kind);
     // Only the summoner's and the user's messages widen the scope the publish review reads (lib/tools.mjs).
     const who = senderOf(message, { parent: rec.summoner });
     const messages = [...(rec.messages ?? []).filter((m) => m.id !== message.id), { id: message.id, from: sender, summoner: who === 'summoner', ...(who === 'user' ? { user: true } : {}), kind, at: Date.now(), body: message.body.slice(0, 4000) }];
@@ -282,26 +301,32 @@ async function startFamiliar(req) {
   const name = req.name;
   if (!NAME.test(name) || !REPO.test(req.repo ?? '') || !String(req.brief ?? '').trim()) { log(`refused request ${name}: bad name, repo or brief`); return; }
   if (store.get(name)) { log(`refused request ${name}: a familiar with that name exists`); return; }
-  if (req.model && parseModelSpec(req.model).id !== main.model.id) {
-    store.put({ name, repo: req.repo, status: 'failed', error: `this driver runs ${main.spec}; restart it with REMOTE_FAMILIAR_MODEL=${req.model}`, startedAt: Date.now() });
+  let model, vcpus;
+  try {
+    model = resolveModel(req.model ?? MODEL_SPEC, { pinned });
+    vcpus = parseVcpus(req.vcpus) ?? DEFAULT_VCPUS;
+  } catch (e) {
+    store.put({ name, repo: req.repo, status: 'failed', error: String(e?.message ?? e), startedAt: Date.now() });
     return;
   }
+  const agentId = agentName(model.spec, vcpus);
   // Without an OIDC token every VM call fails as "not run"; refuse the familiar instead of starting it blind.
   try { await getVercelOidcToken(); } catch (e) {
     store.put({ name, repo: req.repo, status: 'failed', error: `no Vercel OIDC token on the driver: ${String(e?.message ?? e).slice(0, 300)}`, startedAt: Date.now() });
     log(`refused ${name}: no Vercel OIDC token`);
     return;
   }
-  store.put({ name, repo: req.repo, brief: req.brief, summoner: req.summoner, model: main.spec, status: 'starting', startedAt: Date.now() });
+  store.put({ name, repo: req.repo, brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(req.repo);
-    const { sessionId } = await agent.sessions.start({ config: { familiar: name, repo: req.repo } });
+    const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
+    const { sessionId } = await sessions.start({ config: { familiar: name, repo: req.repo } });
     const address = addressOf(sessionId);
     bySession.set(sessionId, name);
     const rec = store.update(name, { sessionId, address, sandbox: sandboxName(sessionId), status: 'running' });
     heartbeat(rec);
-    familiarLog(name, `[driver] session ${sessionId} address ${address} model ${main.spec}`);
-    await agent.sessions.send(sessionId, firstPrompt({ name, repo: req.repo, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
+    familiarLog(name, `[driver] session ${sessionId} address ${address} model ${model.spec} ${vcpus} vCPU`);
+    await sessions.send(sessionId, firstPrompt({ name, repo: req.repo, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
     watch(name);
     log(`started ${name} (${req.repo}) as ${sessionId}`);
   } catch (e) {

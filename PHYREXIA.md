@@ -63,7 +63,8 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   vieko/pi-redact#13). The publish review denies a real secret but holds
   a generated test key for the user. Away from the desk, the overview is
   on the tailnet at `https://phyrexia.tailc2994c.ts.net` (`tailscale
-  serve`; off with `tailscale serve --https=443 off`). One model per driver.
+  serve`; off with `tailscale serve --https=443 off`). Each familiar gets its own model (`-m`, default fable) and VM size
+  (`-c 1|2|4|8`, default 4; gtm needs 8).
   Code: `scripts/familiar-remote/`.
 - **Scout**: a read-only child from the `scout` tool (haiku, read-only
   tools, up to 8 tasks). It writes nothing, so it is not a construct. Its
