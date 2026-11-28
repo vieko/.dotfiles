@@ -20,7 +20,7 @@ import { basicAuth, policyFor } from './lib/network.mjs';
 import { stsMinter, usesSts } from './lib/ghsts.mjs';
 import { imageStatus, REGION } from './lib/image.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
-import { claim, consume, formatDelivery, routeFor, senderOf, watchInbox } from './lib/inbox.mjs';
+import { claim, consume, formatDelivery, routeFor, senderOf, wasSubmitted, watchInbox } from './lib/inbox.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-golem-sandbox).
@@ -310,14 +310,23 @@ async function deliverNow(name) {
       continue;
     }
     const kind = route === 'steer' ? 'steer' : 'prompt';
-    // At-least-once, as pi-post is: a crash after the send and before the consume delivers it twice.
-    // (A caller identity would dedupe it, but the Pi sessions run ahead, which identities do not allow.)
     if ((rec.messages ?? []).some((m) => m.id === message.id)) { consume(path); continue; }
-    await agentOf(rec).send(rec.sessionId, formatDelivery(message, { parent: rec.summoner }), kind);
+    // Exactly once across a driver crash: the intent is written before the send, so a message still marked
+    // as in delivery is looked up in the session's inbox before it is sent again. (A caller identity would
+    // dedupe it in durable-harness, but Pi sessions run ahead, which identities do not allow.)
+    const text = formatDelivery(message, { parent: rec.summoner });
+    const sent = rec.delivering?.id === message.id && wasSubmitted((await agentOf(rec).inspect(rec.sessionId)).submissions, text);
+    if (sent) familiarLog(name, `[driver] ${message.id} was already in the session; not sent again`);
+    else {
+      store.update(name, { delivering: { id: message.id, at: Date.now() } });
+      await agentOf(rec).send(rec.sessionId, text, kind);
+      // Drill: die between the send and its record, the crash this guards (PHYREXIA.md).
+      if (process.env.REMOTE_FAMILIAR_DRILL_CRASH_AFTER_SEND === '1') { log(`drill: crash after sending ${message.id}`); process.exit(9); }
+    }
     // Only the summoner's and the user's messages widen the scope the publish review reads (lib/tools.mjs).
     const who = senderOf(message, { parent: rec.summoner });
     const messages = [...(rec.messages ?? []).filter((m) => m.id !== message.id), { id: message.id, from: sender, summoner: who === 'summoner', ...(who === 'user' ? { user: true } : {}), kind, at: Date.now(), body: message.body.slice(0, 4000) }];
-    store.update(name, route === 'wake' ? { messages, status: 'running', reported: false } : { messages });
+    store.update(name, route === 'wake' ? { messages, delivering: undefined, status: 'running', reported: false } : { messages, delivering: undefined });
     consume(path);
     familiarLog(name, `[driver] ${kind === 'steer' ? 'steer' : 'new turn'} from ${sender}: ${message.body.slice(0, 300)}`);
     heartbeat(store.get(name));

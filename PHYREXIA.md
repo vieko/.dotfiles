@@ -55,7 +55,9 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   familiar ends its turn; after approval the driver commits on
   `vercel-sandbox/<name>` (or the `-b` branch) with GitHub-signed commits,
   opens the PR, and sends the familiar the result as a new turn. A wait
-  for approval survives a driver restart.
+  for approval survives a driver restart. A message reaches a familiar
+  once, also across a driver crash (drill: run the driver with
+  `REMOTE_FAMILIAR_DRILL_CRASH_AFTER_SEND=1`, send a message, restart it).
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card
