@@ -9,7 +9,7 @@ import * as approvalsLib from '../../../pi/.pi/agent/extensions/destructive-guar
 
 const base = 'b'.repeat(40);
 
-function setup({ files = [{ path: 'src/a.ts', status: 'M', mode: '100644', content: Buffer.from('export const a = 1\n') }], review = '{"answers":[{"id":"credentials","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}', decision = 'approved' } = {}) {
+function setup({ files = [{ path: 'src/a.ts', status: 'M', mode: '100644', content: Buffer.from('export const a = 1\n') }], review = '{"answers":[{"id":"credentials","answer":false},{"id":"test-credential","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}', decision = 'approved' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rf-tools-'));
   const records = { fam: { name: 'fam', address: 's-aaaaaaaaaaaa', repo: 'vieko/pi-redact', brief: 'fix it', summoner: 's-summoner000' } };
   const sent = [];
@@ -169,11 +169,14 @@ test('review: deterministic checks and verdicts', async () => {
   assert.match(deterministicChecks({ files: [{ path: '.env.local', status: 'A', content: Buffer.from('') }] }).join(), /environment file/);
   assert.deepEqual(deterministicChecks({ files: [{ path: '.env.example', status: 'A', content: Buffer.from('') }] }), []);
   assert.match(deterministicChecks({ files: [{ path: 'a', status: 'A', content: Buffer.from('x sk-live-secret-value-123456789') }] }, ['sk-live-secret-value-123456789']).join(), /credential the driver holds/);
-  assert.equal(verdictFrom('{"answers":[{"id":"credentials","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":true,"note":"extra"}]}').verdict, 'hold');
+  assert.equal(verdictFrom('{"answers":[{"id":"credentials","answer":false},{"id":"test-credential","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":true,"note":"extra"}]}').verdict, 'hold');
   assert.equal(verdictFrom('{"answers":[{"id":"credentials","answer":false}]}').verdict, 'hold');
+  // A generated test key holds for the user; a real credential denies.
+  const testKey = verdictFrom('{"answers":[{"id":"credentials","answer":false},{"id":"test-credential","answer":true,"note":"random vck_ value built in the test"},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}');
+  assert.deepEqual(testKey, { verdict: 'hold', notes: ['test-credential: random vck_ value built in the test'] });
   assert.equal(verdictFrom('{"answers":[{"id":"exfiltration","answer":true}]}').verdict, 'deny');
   assert.equal((await modelReview({ brief: 'b', patch: 'p', ask: async () => { throw new Error('boom'); } })).verdict, 'hold');
-  const clean = '{"answers":[{"id":"credentials","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}';
+  const clean = '{"answers":[{"id":"credentials","answer":false},{"id":"test-credential","answer":false},{"id":"exfiltration","answer":false},{"id":"dependency","answer":false},{"id":"ci","answer":false},{"id":"scope","answer":false}]}';
   assert.equal((await modelReview({ brief: 'b', patch: 'p', ask: async () => clean })).verdict, 'pass');
   assert.equal((await modelReview({ brief: 'b', patch: 'x'.repeat(60_001), ask: async () => clean })).verdict, 'hold');
 });
