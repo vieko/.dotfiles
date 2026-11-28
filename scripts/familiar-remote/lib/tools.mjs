@@ -11,6 +11,10 @@ import { BRANCH_PREFIX, publishSnapshot, readBaseFiles, restorePaths, summarize,
 
 export const REPO_DIR = '/workspace/repo';
 
+// Familiars with a request_publish call in flight. A model can call report in the same turn, in parallel,
+// and then reports "no PR" before the publish returns (seen with haiku), so report waits its turn.
+const publishing = new Set();
+
 /**
  * @typedef {{ name: string, address: string, repo: string, brief: string, summoner?: string }} Familiar
  * @typedef {{
@@ -47,6 +51,7 @@ export function reportTool(deps) {
       const { familiar } = familiarFor(deps, io);
       const body = String(input?.body ?? '').slice(0, 6000);
       if (!body.trim()) return 'error: the report is empty';
+      if (publishing.has(familiar.name)) return 'error: not sent. Your request_publish call has not returned yet, so this report cannot know its result. Wait for request_publish to return, then call report again with its result.';
       if (!familiar.summoner) {
         deps.update(familiar.name, { reported: true, report: body });
         return 'no summoner to report to; the report is saved with the familiar';
@@ -75,6 +80,12 @@ export function requestPublishTool(deps) {
     },
     replay: 'never',
     async execute(input, io) {
+      const { familiar } = familiarFor(deps, io);
+      publishing.add(familiar.name);
+      try { return await publish(input, io); } finally { publishing.delete(familiar.name); }
+    },
+  };
+  async function publish(input, io) {
       const { runId, familiar } = familiarFor(deps, io);
       const title = String(input?.title ?? '').trim().slice(0, 200);
       const body = String(input?.body ?? '').slice(0, 20_000);
@@ -152,6 +163,5 @@ export function requestPublishTool(deps) {
         deps.update(familiar.name, { lastPublish: { status: 'failed', error: e.message, approval: req.id, patch: patchPath } });
         return `approved, but publishing failed: ${e.message}`;
       }
-    },
-  };
+  }
 }
