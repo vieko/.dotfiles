@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, registerSession, addressOf, requestQueue, readJson, writeJson, NAME } from './lib/state.mjs';
 import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from './lib/model.mjs';
 import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
-import { githubClient, REPO } from './lib/publish.mjs';
+import { githubClient, REPO, branchAllowed } from './lib/publish.mjs';
 import { basicAuth, policyFor } from './lib/network.mjs';
 import { stsMinter, usesSts } from './lib/ghsts.mjs';
 import { imageStatus, REGION } from './lib/image.mjs';
@@ -319,7 +319,7 @@ async function fetchAgentsMd(repo) {
 
 async function startFamiliar(req) {
   const name = req.name;
-  if (!NAME.test(name) || !REPO.test(req.repo ?? '') || !String(req.brief ?? '').trim()) { log(`refused request ${name}: bad name, repo or brief`); return; }
+  if (!NAME.test(name) || !REPO.test(req.repo ?? '') || !String(req.brief ?? '').trim() || (req.branch !== undefined && !branchAllowed(req.branch))) { log(`refused request ${name}: bad name, repo, brief or branch`); return; }
   if (store.get(name)) { log(`refused request ${name}: a familiar with that name exists`); return; }
   let model, vcpus;
   try {
@@ -356,7 +356,7 @@ async function startFamiliar(req) {
     }
   }
   const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
-  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
+  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(repo);
     const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
@@ -366,7 +366,7 @@ async function startFamiliar(req) {
     const rec = store.update(name, { sessionId, address, sandbox: sandboxName(sessionId), status: 'running' });
     heartbeat(rec);
     familiarLog(name, `[driver] session ${sessionId} address ${address} model ${model.spec} ${vcpus} vCPU`);
-    await sessions.send(sessionId, firstPrompt({ name, repo, isPrivate, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
+    await sessions.send(sessionId, firstPrompt({ name, repo, isPrivate, branch: req.branch, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
     watch(name);
     log(`started ${name} (${repo}${isPrivate ? ', private' : ''}) as ${sessionId}`);
   } catch (e) {

@@ -115,7 +115,7 @@ test('publishSnapshot branches at the base, commits the snapshot, opens the PR',
 
 test('publishSnapshot refuses an existing branch and a branch outside the prefix', async () => {
   await assert.rejects(publishSnapshot({ github: fakeGithub({ exists: true }), repo: 'o/r', branch: 'vercel-sandbox/x', snapshot: snap, title: 't' }), /already exists/);
-  await assert.rejects(publishSnapshot({ github: fakeGithub(), repo: 'o/r', branch: 'main', snapshot: snap, title: 't' }), /must start with/);
+  await assert.rejects(publishSnapshot({ github: fakeGithub(), repo: 'o/r', branch: 'main', snapshot: snap, title: 't' }), /must be <prefix>\/<name>/);
 });
 
 test('githubClient sends the token, maps 404 on a ref to false, and surfaces GraphQL errors', async () => {
@@ -160,4 +160,10 @@ test('updatePublished commits after the last commit and refuses a closed PR', as
   assert.deepEqual(out.commits, ['c'.repeat(40), 'c'.repeat(40)]);
   const closed = { ...fakeGithub(), pr: async () => ({ state: 'closed', merged_at: 'x' }) };
   await assert.rejects(updatePublished({ github: closed, repo: 'o/r', previous, snapshot: now, title: 't' }), /merged/);
+});
+
+test('branchAllowed: the sandbox prefix or vieko/, a plain name, nothing else', async () => {
+  const { branchAllowed } = await import('../lib/publish.mjs');
+  for (const b of ['vercel-sandbox/fam', 'vieko/gtmeng-5074']) assert.equal(branchAllowed(b), true, b);
+  for (const b of ['main', 'vieko/', 'other/gtmeng-1', 'vieko/a..b', 'vieko/../main', 'vieko/x/y', 'Vieko/x', undefined]) assert.equal(branchAllowed(b), false, String(b));
 });
