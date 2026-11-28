@@ -15,6 +15,7 @@ import { familiarStore, paths, registerSession, addressOf, requestQueue, readJso
 import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from './lib/model.mjs';
 import { reportTool, requestPublishTool, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO } from './lib/publish.mjs';
+import { basicAuth, policyFor } from './lib/network.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
 import { claim, consume, formatDelivery, routeFor, senderOf, watchInbox } from './lib/inbox.mjs';
 
@@ -63,7 +64,8 @@ function getGhToken() {
   ghToken ??= execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 30_000 }).trim();
   return ghToken;
 }
-const secrets = () => [gatewayKey, ghToken].filter(Boolean);
+// The Basic header and its base64 too: a private repo's network rule carries the token in that form.
+const secrets = () => [gatewayKey, ghToken, ...(ghToken ? [basicAuth(ghToken), basicAuth(ghToken).slice(6)] : [])].filter(Boolean);
 
 // ---- models ----
 const models = createModels();
@@ -124,12 +126,12 @@ const deps = {
   send: piPost, update: (name, patch) => store.update(name, patch), alert, logDir, secrets,
 };
 
-export const NETWORK = { allow: ['github.com', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com', 'registry.npmjs.org', 'fonts.googleapis.com', 'fonts.gstatic.com'] };
 const boxFor = (vcpus) => sandbox({
   vcpus,
   idleMs: 10 * 60_000,
   commandTimeoutMs: 20 * 60_000,
-  network: NETWORK,
+  // Called on every attach: a private repo's familiar gets git read access to that repo only (lib/network.mjs).
+  network: ({ sessionId }) => policyFor(familiarOf(sessionId), getGhToken),
   budget: { sessionUsd: Number(process.env.REMOTE_FAMILIAR_SESSION_USD || 25), vmSeconds: Number(process.env.REMOTE_FAMILIAR_VM_SECONDS || 3 * 3600) },
 });
 const world = createWorld({ dataDir: P.world, recoverActiveRuns: true });
@@ -161,7 +163,8 @@ const agentOf = (rec) => agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.m
 // The first agent always: the World still holds its runs' queue messages, and with no agent to take them
 // durable-harness redelivers them every 5 s for good.
 agentFor({ name: LEGACY_AGENT, spec: main.spec, vcpus: DEFAULT_VCPUS });
-for (const rec of store.list()) if (rec.sessionId && !rec.cleaned) {
+// Cleaned ones too: a deleted VM does not end the run, and its queue messages still need their agent.
+for (const rec of store.list()) if (rec.sessionId) {
   try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
 }
 world.registerHandler(QUEUE_PREFIX, queueHandler(world));
@@ -319,19 +322,30 @@ async function startFamiliar(req) {
     log(`refused ${name}: no Vercel OIDC token`);
     return;
   }
-  store.put({ name, repo: req.repo, brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
+  // The repo as GitHub names it, and whether it is private: the network rule for a private clone matches the exact path.
+  let repo, isPrivate;
   try {
-    const agentsMd = await fetchAgentsMd(req.repo);
+    const r = await deps.github.repo(req.repo);
+    repo = REPO.test(r.full_name ?? '') ? r.full_name : req.repo;
+    isPrivate = Boolean(r.private);
+  } catch (e) {
+    store.put({ name, repo: req.repo, status: 'failed', error: `cannot read ${req.repo} with the driver's GitHub login: ${String(e?.message ?? e).slice(0, 300)}`, startedAt: Date.now() });
+    log(`refused ${name}: no access to ${req.repo}`);
+    return;
+  }
+  store.put({ name, repo, private: isPrivate, brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, status: 'starting', startedAt: Date.now() });
+  try {
+    const agentsMd = await fetchAgentsMd(repo);
     const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
-    const { sessionId } = await sessions.start({ config: { familiar: name, repo: req.repo } });
+    const { sessionId } = await sessions.start({ config: { familiar: name, repo } });
     const address = addressOf(sessionId);
     bySession.set(sessionId, name);
     const rec = store.update(name, { sessionId, address, sandbox: sandboxName(sessionId), status: 'running' });
     heartbeat(rec);
     familiarLog(name, `[driver] session ${sessionId} address ${address} model ${model.spec} ${vcpus} vCPU`);
-    await sessions.send(sessionId, firstPrompt({ name, repo: req.repo, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
+    await sessions.send(sessionId, firstPrompt({ name, repo, isPrivate, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
     watch(name);
-    log(`started ${name} (${req.repo}) as ${sessionId}`);
+    log(`started ${name} (${repo}${isPrivate ? ', private' : ''}) as ${sessionId}`);
   } catch (e) {
     log(`start ${name}: ${e?.stack ?? e}`);
     store.update(name, { status: 'failed', error: String(e?.message ?? e) });
