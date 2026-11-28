@@ -131,15 +131,21 @@ sha=$(field '.mergeCommit.oid // ""' | cut -c1-10)
 
 # Linear: the issue key comes from the branch (vieko/gtmeng-4761 -> GTMENG-4761).
 if (( linear && !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | head -1) && [[ -n "$key" ]] && command -v linear >/dev/null; then
-  key=$(tr 'a-z' 'A-Z' <<<"$key") lstate=""
+  key=$(tr 'a-z' 'A-Z' <<<"$key") lstate="" lerr=""
   # linearis returns the state name only (no type), so match final names.
   final='^(Done|Canceled|Cancelled|Duplicate|Closed|Released)$'
   for _ in {1..10}; do
-    lstate=$(linear issues read "$key" --fields state.name 2>/dev/null | jq -r '.state.name // ""' 2>/dev/null) || lstate=""
-    [[ -z "$lstate" || "$lstate" =~ $final ]] && break
+    out=$(linear issues read "$key" --fields state.name 2>/dev/null) || out=""
+    # linearis exits 0 with {"error": ...} when it has no token (an agent shell without the
+    # login env) or the issue does not exist; say which instead of guessing "not found".
+    lerr=$(jq -r '.error // ""' <<<"$out" 2>/dev/null) || lerr=""
+    lstate=$(jq -r '.state.name // ""' <<<"$out" 2>/dev/null) || lstate=""
+    [[ -n "$lerr" || -z "$lstate" || "$lstate" =~ $final ]] && break
     sleep 3
   done
-  if [[ -z "$lstate" ]]; then echo "[INFO] $key: not found in Linear (or no access); check by hand if it is an issue"
+  if [[ "$lerr" == *"API token"* ]]; then echo "[WARN] $key: Linear not checked: linearis has no token in this shell (LINEAR_API_TOKEN); check it and the cycle by hand"
+  elif [[ -n "$lerr" ]]; then echo "[INFO] $key: Linear says: $lerr"
+  elif [[ -z "$lstate" ]]; then echo "[INFO] $key: not found in Linear (or no access); check by hand if it is an issue"
   elif [[ "$lstate" =~ $final ]]; then echo "[OK] $key: $lstate"
   else echo "[WARN] $key: still $lstate after 30 s; move it only if the work is complete"; fi
   # Finished work joins the active cycle (rule (b), linear-cli skill).
