@@ -166,8 +166,12 @@ Sequence:
    process runs there or it is dirty, deletes the local branch, and
    deletes the remote one unless a stacked PR uses it as its base.
    Exit 3 means merged with cleanup left; the output says what.
-3. Close the loop: move the Linear issue only if the script warned it did
-   not move (never set it in the same parallel batch as the merge), close
+3. Close the loop: confirm the linked Linear issue through the Linear
+   MCP server, not the script. Agent shells have no Linear token, so
+   `pr-merge.sh` usually cannot check it. Read the issue after the merge:
+   it should be Done (move it only if it did not move, and never in the
+   same parallel batch as the merge), and in the active cycle (set
+   `cycle` with `save_issue` if not; GTMENG has cycle auto-add off). Close
    any construct window (`fam-*`, `golem-*`) for that issue, and report
    the merge SHA in one line.
 
