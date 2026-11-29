@@ -32,7 +32,8 @@
 # token, so a check here only ever failed. The GitHub integration moves the
 # issue to Done within seconds; the agent confirms Done and the active cycle
 # through the Linear MCP server (global AGENTS.md, merge step 3), and
-# linear-cycle-sync.sh --apply sweeps the cycle for merges made by hand.
+# linear-cycle-sync.sh --apply (daily, from the login shell) sweeps the
+# cycle for merges made by hand.
 
 # Cleanup safety: a worktree stays when a process has its cwd in it (lsof) or
 # it has uncommitted changes. The remote branch stays when an open PR uses it
