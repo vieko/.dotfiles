@@ -134,6 +134,14 @@ Linux-only packages are out of scope (no Rex Linux client).
   shipped in pi 1.5.0 (regular mode no longer writes OSC 133).
 - Agents started through wrappers lose the agent icon (process-group leader).
 - Running tmux inside Rex hides OSC 7501 from Rex; not a useful hybrid.
+- Program resume (OSC 7577): pi 1.7.0 reports `pi --session <id>`, and
+  Rex server preview.25+ ships a built-in `pi --session <uuid>` trust
+  rule, so no `init.lua` rule is needed. Our sessions start without
+  restriction flags; familiars add only `--name`/`--provider`/`--model`,
+  which pi leaves out. Not active until the server is past preview.14
+  (`rex version`; updating restarts the server). A resumed familiar
+  comes back without the env it was summoned with (counsel, inbox,
+  board, role, parent), the same as a `remind-at.sh` resume.
 
 ## Applied 2026-10-31
 
