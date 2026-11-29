@@ -130,6 +130,18 @@ daily-thread rule):
    unlocked, not a file-by-file recap. Call out flag-gated /
    dark-shipped PRs explicitly in the same sentence.
 
+### Judgment calls go in the PR
+
+When you make a call the brief did not cover (a deviation, a scope
+cut, a reading of an ambiguous ask), write it in a `## Decisions`
+section of the PR description and in your final message: one line
+each, the choice and the other option. The user reviews it with the
+code and overrides by replying. Work that ends in a PR does not use
+`sigil_flag`, whatever the sigil tool or skill says: a second record
+on a board drifts from the PR, and it has no step for the user to
+take. Use `sigil_flag` only for unattended work that never becomes a
+PR.
+
 Don't substitute a longer recap for the pitch — the pitch is the
 deliverable; anything else is supplementary.
 
