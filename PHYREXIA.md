@@ -58,6 +58,9 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   for approval survives a driver restart. A message reaches a familiar
   once, also across a driver crash (drill: run the driver with
   `REMOTE_FAMILIAR_DRILL_CRASH_AFTER_SEND=1`, send a message, restart it).
+  On vercel/gtm (or with `-p <Linear project>`) a publish also records
+  the daily-thread Slack one-liner, which the Sigil card shows with a
+  copy button.
   A turn that ends with no text and no report gets one "continue"
   message from the driver before the summoner hears it went idle (drill:
   `REMOTE_FAMILIAR_DRILL_EMPTY_IDLE=1` treats the first idle as empty).

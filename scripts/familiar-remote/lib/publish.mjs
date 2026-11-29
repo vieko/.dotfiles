@@ -154,6 +154,22 @@ export async function publishSnapshot({ github, repo, branch, snapshot, title, b
   return { branch, commit: commit.oid, verified: commit.signature?.isValid === true, pr: pr.html_url, number: pr.number, ...publishedState(snapshot) };
 }
 
+/**
+ * The gtm daily-thread one-liner (vercel/gtm AGENTS.md): `:pr: [verb(PROJECT): subject (ID)](url) \`+a\` \`-d\``.
+ * PROJECT is the Linear project in capitals (`-p` at start), else the title's scope in capitals with spaces;
+ * ID comes from a branch ending in `<team>-<n>`. Only for vercel/gtm, or when a project was given.
+ */
+export function slackLine({ repo, title, url, additions, deletions, project, branch }) {
+  if (repo !== 'vercel/gtm' && !project) return undefined;
+  const m = /^(\w+)(?:\(([^)]*)\))?(!?):\s*(.+)$/.exec(String(title ?? '').trim());
+  if (!m || !url) return undefined;
+  const [, verb, scope, bang, subject] = m;
+  const name = (project ?? scope ?? '').replace(/-/g, ' ').toUpperCase().trim();
+  const id = /([a-z]+-\d+)$/i.exec(String(branch ?? ''))?.[1]?.toUpperCase();
+  const counts = Number.isInteger(additions) && Number.isInteger(deletions) ? ` \`+${additions}\` \`-${deletions}\`` : '';
+  return `:pr: [${verb}${name ? `(${name})` : ''}${bang}: ${subject}${id ? ` (${id})` : ''}](${url})${counts}`;
+}
+
 /** What a later update needs to know about the branch: the base and each changed path. */
 export function publishedState(snapshot) {
   return { base: snapshot.base, digest: snapshot.digest, files: snapshot.files.map((f) => ({ path: f.path, status: f.status })) };

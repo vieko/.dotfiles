@@ -157,12 +157,20 @@ comments on the PR or asks a question before the merge. Two weeks of
 sessions (2026-10-29 to 2026-11-12) had no "hold" reply in 122 PRs; in
 these repos the second word only added a turn.
 
-**Team repos** (`~/dev/gtm`, any `vercel/*` repo, anything with other
+**`~/dev/gtm`**: the user has a standing instruction (2026-11-29): merge
+when the required checks are green and the review is approved, without
+waiting for a reply. The user posts the Slack one-liner to the daily PR
+thread themselves, from your announcement or the Sigil card's copy
+button, and takes on gtm's "do not merge until it is posted" rule; do
+not ask whether it was posted, and do not post it yourself. When you
+announce, start `pr-wait --for checks,review --detach --notify` and run
+the sequence below when it reports ok. A failed check, a request for
+changes, or a comment or question from the user still stops the merge.
+
+**Other team repos** (any other `vercel/*` repo, anything with other
 reviewers): after the announcement the user replies `merge it` (or
-`merge when green`, or `posted`). That reply is the merge instruction; do
-not ask again. In a repo whose `AGENTS.md` requires a Slack post before
-merge (`~/dev/gtm`), the user does the post, and the merge instruction
-confirms that it is done: do not ask whether it was posted.
+`merge when green`). That reply is the merge instruction; do not ask
+again.
 
 Sequence:
 
