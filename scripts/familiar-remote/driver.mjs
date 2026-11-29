@@ -223,8 +223,10 @@ async function pendingSubmissions(sessionId) {
   return st.submissions.filter((x) => ['prompt', 'steer', 'followUp'].includes(x.kind) && !st.placed.has(x.id) && !st.withdrawn.has(x.id)).length;
 }
 
+const NUDGE = 'Your last turn ended with no text and no report. Continue the task from where you are. When it is done, or if you are stuck, call report.';
+
 /** Returns false when a message still waits in the session: it starts a new turn, so the familiar is not done. */
-async function finish(name, lastText, idleAt) {
+async function finish(name, lastText, idleAt, empty = false) {
   let rec = store.get(name);
   if (!rec) return true;
   try {
@@ -239,6 +241,13 @@ async function finish(name, lastText, idleAt) {
     rec = store.update(name, { status: 'waiting-approval' });
     familiarLog(name, `[driver] waiting for approval ${rec.lastPublish.approval}`);
     return true;
+  }
+  // A turn that ends with no text and no report is a model stall, not an answer (seen on fable): wake it once.
+  if (!rec.reported && empty && !rec.nudged) {
+    await agentOf(rec).send(rec.sessionId, NUDGE, 'prompt');
+    store.update(name, { nudged: true });
+    familiarLog(name, `[driver] empty idle without report; nudged once`);
+    return false;
   }
   if (!rec.reported && rec.summoner) {
     const body = `Remote familiar ${name} (${rec.repo}) went idle without calling report. Its last message:\n\n${(lastText || '(no text)').slice(-4000)}`;
@@ -279,7 +288,9 @@ async function watch(name) {
         store.update(name, { cursor });
         const idleAt = Date.now();
         const last = text || rec.lastText;
-        again = !(await serial(name, () => finish(name, last, idleAt)));
+        // Drill: treat the first idle as empty, the stall the nudge answers (PHYREXIA.md).
+        const empty = !text.trim() || (process.env.REMOTE_FAMILIAR_DRILL_EMPTY_IDLE === '1' && !store.get(name)?.nudged);
+        again = !(await serial(name, () => finish(name, last, idleAt, empty)));
         break;
       }
       if (e.type === 'text' && text.length > 8000) { store.update(name, { lastText: text.slice(-4000) }); }
@@ -326,7 +337,7 @@ async function deliverNow(name) {
     // Only the summoner's and the user's messages widen the scope the publish review reads (lib/tools.mjs).
     const who = senderOf(message, { parent: rec.summoner });
     const messages = [...(rec.messages ?? []).filter((m) => m.id !== message.id), { id: message.id, from: sender, summoner: who === 'summoner', ...(who === 'user' ? { user: true } : {}), kind, at: Date.now(), body: message.body.slice(0, 4000) }];
-    store.update(name, route === 'wake' ? { messages, delivering: undefined, status: 'running', reported: false } : { messages, delivering: undefined });
+    store.update(name, route === 'wake' ? { messages, delivering: undefined, status: 'running', reported: false, nudged: false } : { messages, delivering: undefined });
     consume(path);
     familiarLog(name, `[driver] ${kind === 'steer' ? 'steer' : 'new turn'} from ${sender}: ${message.body.slice(0, 300)}`);
     heartbeat(store.get(name));
@@ -343,7 +354,7 @@ function notify(name, text) {
     if (route === 'drop') { familiarLog(name, `[driver] no session for: ${text.slice(0, 200)}`); return; }
     const kind = route === 'steer' && rec.status !== 'waiting-approval' ? 'steer' : 'prompt';
     await agentOf(rec).send(rec.sessionId, text, kind);
-    if (kind === 'prompt') store.update(name, { status: 'running', reported: false });
+    if (kind === 'prompt') store.update(name, { status: 'running', reported: false, nudged: false });
     familiarLog(name, `[driver] ${kind}: ${text.slice(0, 300)}`);
     heartbeat(store.get(name));
     watch(name);
