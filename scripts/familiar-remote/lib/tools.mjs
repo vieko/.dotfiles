@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deterministicChecks, modelReview } from './review.mjs';
-import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePaths, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
+import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePaths, slackLine, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
 
 export const REPO_DIR = '/workspace/repo';
 
@@ -184,7 +184,10 @@ async function settle(deps, familiar, { req, patchPath, previous, snapshot, base
     const published = previous
       ? await updatePublished({ github: deps.github, repo: familiar.repo, previous, snapshot, title, body, baseContent })
       : await publishSnapshot({ github: deps.github, repo: familiar.repo, branch, snapshot, title, body });
-    deps.update(familiar.name, { published, lastPublish: { status: 'published', approval: req.id, patch: patchPath } });
+    // The counts come from GitHub after the push; without them the line still names the PR.
+    const counts = await Promise.resolve().then(() => deps.github.pr(familiar.repo, published.number)).catch(() => ({}));
+    const slack = slackLine({ repo: familiar.repo, title: counts.title ?? title, url: published.pr, additions: counts.additions, deletions: counts.deletions, project: familiar.project, branch: published.branch });
+    deps.update(familiar.name, { published: { ...published, ...(slack ? { slack } : {}) }, lastPublish: { status: 'published', approval: req.id, patch: patchPath } });
     return `published: ${published.pr} (commit ${published.commit.slice(0, 9)} on ${branch}${published.verified ? ', signed' : ', NOT verified'})`;
   } catch (e) {
     deps.update(familiar.name, { lastPublish: { status: 'failed', error: e.message, approval: req.id, patch: patchPath } });

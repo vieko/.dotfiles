@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // remote-familiar -- summon and watch familiars that run in Vercel Sandbox VMs.
 //
-//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] [-b branch] <brief-path | ->
+//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] [-b branch] [-p project] <brief-path | ->
 //                                         -b: the PR branch, under vieko/ (default vercel-sandbox/<name>)
+//                                         -p: the Linear project, for the gtm Slack one-liner
 //                                         -m: alias or provider/model[:effort] (default: the
 //                                         driver's REMOTE_FAMILIAR_MODEL, fable); -c: 1|2|4|8 (default 4)
 //   remote-familiar list [--json]
@@ -89,6 +90,7 @@ ${XDG.filter((k) => process.env[k]).map((k) => `    <key>${k}</key><string>${esc
 }
 
 const domain = `gui/${process.getuid()}`;
+const PROJECT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 
 switch (cmd) {
   case 'start': {
@@ -97,6 +99,8 @@ switch (cmd) {
     const vcpusArg = flag('-c');
     let name = flag('-n');
     const branch = flag('-b');
+    const project = flag('-p');
+    if (project !== undefined && !PROJECT.test(project)) die('-p must be a Linear project name (letters, digits, spaces, hyphens)', 2);
     if (branch !== undefined && !branchAllowed(branch)) die(`-b must be <prefix>/<name> under ${BRANCH_PREFIXES.join(' or ')}`, 2);
     const briefPath = args[0];
     if (!repo || !REPO.test(repo)) die('give the repository with -r owner/repo', 2);
@@ -113,7 +117,7 @@ switch (cmd) {
     const login = await vercelLogin();
     if (!login.ok) die(login.message, 3);
     const summoner = process.env.PI_SESSION_ADDRESS;
-    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(branch ? { branch } : {}), ...(summoner ? { summoner } : {}) });
+    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(branch ? { branch } : {}), ...(project ? { project } : {}), ...(summoner ? { summoner } : {}) });
     // Summon ledger, shared with summon-familiar.sh and summon-golem.sh.
     const ledger = join(homedir(), 'scratch', 'logs', 'summons.log');
     mkdirSync(dirname(ledger), { recursive: true });

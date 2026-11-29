@@ -444,7 +444,7 @@ async function startFamiliar(req) {
     }
   }
   const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
-  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, contextHash: CONTEXT_HASH, status: 'starting', startedAt: Date.now() });
+  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), ...(typeof req.project === 'string' && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(req.project) ? { project: req.project } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, contextHash: CONTEXT_HASH, status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(repo);
     const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;

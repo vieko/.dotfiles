@@ -167,3 +167,15 @@ test('branchAllowed: the sandbox prefix or vieko/, a plain name, nothing else', 
   for (const b of ['vercel-sandbox/fam', 'vieko/gtmeng-5074']) assert.equal(branchAllowed(b), true, b);
   for (const b of ['main', 'vieko/', 'other/gtmeng-1', 'vieko/a..b', 'vieko/../main', 'vieko/x/y', 'Vieko/x', undefined]) assert.equal(branchAllowed(b), false, String(b));
 });
+
+test('slackLine: the gtm daily-thread one-liner', async () => {
+  const { slackLine } = await import('../lib/publish.mjs');
+  const url = 'https://github.com/vercel/gtm/pull/7383';
+  assert.equal(slackLine({ repo: 'vercel/gtm', title: 'fix(db): let the inbound migrations apply', url, additions: 11, deletions: 12, project: 'Misc', branch: 'vieko/gtmeng-5236' }),
+    ':pr: [fix(MISC): let the inbound migrations apply (GTMENG-5236)](https://github.com/vercel/gtm/pull/7383) `+11` `-12`');
+  // No project: the scope in capitals, hyphens to spaces; no counts, no id.
+  assert.equal(slackLine({ repo: 'vercel/gtm', title: 'fix(lead-web): check the session', url, branch: 'vercel-sandbox/x' }),
+    ':pr: [fix(LEAD WEB): check the session](https://github.com/vercel/gtm/pull/7383)');
+  assert.equal(slackLine({ repo: 'vieko/pi-redact', title: 'fix(scrub): x', url }), undefined);
+  assert.equal(slackLine({ repo: 'vercel/gtm', title: 'not conventional', url }), undefined);
+});
