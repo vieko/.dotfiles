@@ -79,11 +79,15 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   context"), which is what a wake without network did to GTMENG-5236.
   Drill: `scripts/familiar-remote/drill/wake-drill.sh` (its own driver,
   state directory and proxy; the launchd driver is not touched).
-  A hosted driver exists as a spike (`scripts/familiar-hosted/`, on the
-  Vercel project `vieko-golem-sandbox`): one haiku agent, public
-  repositories, report only. It ran a drill to its report with the Mac
-  asleep (dotfiles#45); it is not a way to start real familiars yet.
-  Never deploy it while a hosted familiar is live.
+  `--host hosted` runs the agent loop on Vercel instead
+  (`scripts/familiar-hosted/`, project `vieko-golem-sandbox`), so the
+  familiar goes on while the Mac sleeps. The Mac's driver is its bridge:
+  reports, messages, the approval inbox and the PR still happen here,
+  with the Mac's GitHub login, and wait while the Mac is away. Pick it
+  for long work on a public repository that should survive a closed
+  lid; keep local for private repositories (the deployment mints no
+  clone token yet) and for drills. Never deploy the hosted driver while
+  a hosted familiar is live (`deploy.sh` refuses).
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card

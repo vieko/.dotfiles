@@ -24,6 +24,7 @@ import { claim, consume, formatDelivery, routeFor, senderOf, wasSubmitted, watch
 import { abortableSleep, gatedHandler, gatedStream, probeOnline, wakeGate } from './lib/gate.mjs';
 import { settleIdle } from './lib/idle.mjs';
 import { saveFailedWork, salvageNote } from './lib/salvage.mjs';
+import { hostedClient, hostedConfig, relayHostTools } from './lib/hosted.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-golem-sandbox).
@@ -125,6 +126,8 @@ function piPost(to, from, body) {
   });
 }
 function alert(id) {
+  // Drills only: no dialog, so a request can run to its expiry with nobody asked.
+  if (process.env.REMOTE_FAMILIAR_DRILL_NO_ALERT === '1') return;
   try { spawn(join(homedir(), '.scripts', 'approvals'), ['prompt', id], { detached: true, stdio: 'ignore' }).unref(); } catch {}
 }
 
@@ -135,6 +138,8 @@ const familiarOf = (runId) => { const name = bySession.get(runId); return name ?
 const deps = {
   familiarOf, vmFor, approvals, ask, github: githubClient({ token: getGhToken() }),
   send: piPost, update: (name, patch) => store.update(name, patch), alert, logDir, secrets,
+  // Drills only: a short life for an approval request, so its expiry can be seen (default: the inbox's 30 minutes).
+  waitMs: Number(process.env.REMOTE_FAMILIAR_DRILL_APPROVAL_MS) || undefined,
   notify: (name, text) => notify(name, text),
 };
 
@@ -193,7 +198,49 @@ function agentFor({ name, spec, vcpus }) {
   return a;
 }
 /** A familiar's agent: its recorded one, or the first agent for familiars started before per-familiar models. */
-const agentOf = (rec) => agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.model ?? main.spec, vcpus: rec.vcpus ?? DEFAULT_VCPUS }).sessions;
+const agentOf = (rec) => (rec.host === 'hosted' ? hostedSessions(rec) : agentFor({ name: rec.agent ?? LEGACY_AGENT, spec: rec.model ?? main.spec, vcpus: rec.vcpus ?? DEFAULT_VCPUS }).sessions);
+
+// ---- hosted familiars (lib/hosted.mjs): the agent loop runs on Vercel, this driver is its bridge ----
+let hosted;
+try {
+  const conf = hostedConfig(P.root);
+  if (conf) hosted = hostedClient(conf, { ready: () => gate.ready(), log });
+  if (conf) log(`hosted driver: ${conf.base}`);
+} catch (e) { log(`hosted driver: ${e.message}`); }
+// The deployment's fingerprint, read again every few minutes: a hosted familiar made by an older deployment
+// must not be woken (the same rule as CONTEXT_HASH for a local one).
+let hostedContext;
+async function hostedHash() {
+  if (!hosted) throw new Error('this driver has no hosted.json');
+  if (!hostedContext || Date.now() - hostedContext.at > 5 * 60_000) hostedContext = { hash: (await hosted.info()).contextHash, at: Date.now() };
+  return hostedContext.hash;
+}
+// A hosted familiar's report and request_publish calls are done here, by these tools (relayHostTools).
+const hostTools = { report: reportTool(deps), request_publish: requestPublishTool(deps) };
+function hostedSessions(rec) {
+  if (!hosted) throw new Error(`${rec.name} runs on the hosted driver, and this driver has no hosted.json`);
+  const name = rec.name;
+  const run = async (tool, input, { resumed } = {}) => {
+    const now = store.get(name);
+    // A request made before a driver restart is taken up by resumePublish; asking again would ask the user twice.
+    if (tool === 'request_publish' && resumed && now?.lastPublish?.status === 'pending') return;
+    let result;
+    if (tool === 'request_publish' && now?.lastPublish?.status === 'pending') result = 'error: an earlier request_publish still waits for the user\'s approval; this call was not sent.';
+    else try { result = String(await hostTools[tool].execute(input, { ctx: { runId: rec.sessionId } })); } catch (e) { result = `error: the driver failed (${e.message})`; }
+    familiarLog(name, `[driver] hosted ${tool}: ${result.slice(0, 300)}`);
+    // Locally the model reads these as the tool's result; hosted, the call returned at once, so they go as a message.
+    if (tool === 'report' && result.startsWith('error:')) await notify(name, `Your report was not sent. ${result}`);
+    if (tool === 'request_publish' && !result.startsWith('sent for the user')) await notify(name, `Result of your request_publish: ${result}`);
+  };
+  return {
+    send: (sessionId, text, kind) => hosted.sessions.send(sessionId, text, kind),
+    inspect: (sessionId) => hosted.sessions.inspect(sessionId),
+    liveEntries: (sessionId, opts) => relayHostTools(hosted.sessions.liveEntries(sessionId, opts), {
+      get: () => store.get(name), update: (patch) => store.update(name, patch), run, cursor: opts?.cursor, log,
+      inspect: () => hosted.sessions.inspect(sessionId),
+    }),
+  };
+}
 // The first agent always: the World still holds its runs' queue messages, and with no agent to take them
 // durable-harness redelivers them every 5 s for good.
 agentFor({ name: LEGACY_AGENT, spec: main.spec, vcpus: DEFAULT_VCPUS });
@@ -204,13 +251,14 @@ agentFor({ name: LEGACY_AGENT, spec: main.spec, vcpus: DEFAULT_VCPUS });
 const toolDefs = [...createCodingTools(boxFor(DEFAULT_VCPUS)), reportTool(deps), requestPublishTool(deps)]
   .map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema ?? t.parameters ?? null }));
 const CONTEXT_HASH = createHash('sha256').update(JSON.stringify({ dh: DH_VERSION, instructions: instructions(), tools: toolDefs })).digest('hex').slice(0, 16);
-const stale = store.list().filter((r) => ACTIVE_STATUSES.has(r.status) && r.sessionId && !r.cleaned && r.contextHash !== CONTEXT_HASH);
+// Local familiars only: a hosted one replays on its deployment, whatever this driver's text is.
+const stale = store.list().filter((r) => ACTIVE_STATUSES.has(r.status) && r.sessionId && !r.cleaned && r.host !== 'hosted' && r.contextHash !== CONTEXT_HASH);
 if (stale.length && process.env.REMOTE_FAMILIAR_FORCE !== '1') {
   log(`refusing to start: ${stale.map((r) => r.name).join(', ')} run with other instructions or tools (context ${stale.map((r) => r.contextHash ?? 'unrecorded').join(', ')}, this driver ${CONTEXT_HASH}). Let them finish and restart, or run the driver they were made with; REMOTE_FAMILIAR_FORCE=1 fails them.`);
   process.exit(5);
 }
 // Cleaned ones too: a deleted VM does not end the run, and its queue messages still need their agent.
-for (const rec of store.list()) if (rec.sessionId) {
+for (const rec of store.list()) if (rec.sessionId && rec.host !== 'hosted') {
   try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
 }
 world.registerHandler(QUEUE_PREFIX, gatedHandler(queueHandler(world), gate));
@@ -229,7 +277,7 @@ function heartbeat(rec, live = true) {
 // Per-familiar serial work: message delivery and the done mark never interleave.
 const chains = new Map();
 function serial(name, fn) {
-  const p = (chains.get(name) ?? Promise.resolve()).then(fn).catch((e) => log(`${name}: ${e?.stack ?? e}`));
+  const p = (chains.get(name) ?? Promise.resolve()).then(fn).catch((e) => log(`${name}: ${e?.transport ? e.message : e?.stack ?? e}`));
   chains.set(name, p);
   return p;
 }
@@ -360,7 +408,7 @@ async function deliverNow(name) {
     const rec = store.get(name);
     const sender = message.from?.name ?? 'unknown';
     const route = routeFor(rec);
-    const outdated = route !== 'drop' && rec.contextHash !== CONTEXT_HASH;
+    const outdated = route !== 'drop' && rec.contextHash !== (rec.host === 'hosted' ? await hostedHash() : CONTEXT_HASH);
     if (route === 'drop' || outdated) {
       consume(path);
       const back = message.replyTo ?? (message.from?.kind === 'session' ? message.from.address : undefined);
@@ -404,7 +452,14 @@ async function deliverNow(name) {
     watch(name);
   }
 }
-const deliver = (name) => serial(name, () => deliverNow(name));
+// One at a time per familiar, and no second one queued behind it: a delivery that waits (a hosted familiar
+// while this Mac is offline) would else collect one more behind it on every tick.
+const delivering = new Set();
+const deliver = (name) => {
+  if (delivering.has(name)) return chains.get(name);
+  delivering.add(name);
+  return serial(name, () => deliverNow(name)).finally(() => delivering.delete(name));
+};
 
 /** The driver's own word to a familiar (a publish result): into the running turn, or a new turn. */
 function notify(name, text) {
@@ -474,19 +529,38 @@ async function startFamiliar(req) {
     }
   }
   const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
-  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), ...(typeof req.project === 'string' && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(req.project) ? { project: req.project } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, contextHash: CONTEXT_HASH, status: 'starting', startedAt: Date.now() });
+  // A hosted familiar: its agent must exist in the deployment (they are made at deploy time), and its
+  // repository must be public (the deployment mints no clone token yet).
+  const isHosted = req.host === 'hosted';
+  let deployment;
+  if (isHosted) {
+    try {
+      if (!hosted) throw new Error('this driver has no hosted.json (see scripts/familiar-hosted/README.md)');
+      if (isPrivate) throw new Error(`${repo} is private, and a hosted familiar takes public repositories only`);
+      deployment = await hosted.info();
+      hostedContext = { hash: deployment.contextHash, at: Date.now() };
+      if (!deployment.agents?.includes(agentId)) throw new Error(`the deployment has no agent for ${model.spec} with ${vcpus} vCPU; it has: ${(deployment.agents ?? []).join(', ')}`);
+    } catch (e) {
+      store.put({ name, repo, status: 'failed', error: `hosted: ${String(e?.message ?? e).slice(0, 400)}`, startedAt: Date.now() });
+      log(`refused ${name}: ${e.message}`);
+      return;
+    }
+  }
+  store.put({ name, repo, private: isPrivate, ...(cloneWith ? { cloneWith } : {}), ...(req.branch ? { branch: req.branch } : {}), ...(typeof req.project === 'string' && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(req.project) ? { project: req.project } : {}), brief: req.brief, summoner: req.summoner, model: model.spec, vcpus, agent: agentId, contextHash: isHosted ? deployment.contextHash : CONTEXT_HASH, ...(isHosted ? { host: 'hosted' } : {}), status: 'starting', startedAt: Date.now() });
   try {
     const agentsMd = await fetchAgentsMd(repo);
-    const sessions = agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
-    const { sessionId } = await sessions.start({ config: { familiar: name, repo } });
+    const prompt = firstPrompt({ name, repo, isPrivate, branch: req.branch, brief: req.brief, agentsMd, repoDir: REPO_DIR });
+    // Hosted: the deployment starts the session and takes the first message in one call.
+    const sessions = isHosted ? undefined : agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
+    const { sessionId } = isHosted ? await hosted.start({ agent: agentId, name, repo, prompt }) : await sessions.start({ config: { familiar: name, repo } });
     const address = addressOf(sessionId);
     bySession.set(sessionId, name);
     const rec = store.update(name, { sessionId, address, sandbox: sandboxName(sessionId), status: 'running' });
     heartbeat(rec);
-    familiarLog(name, `[driver] session ${sessionId} address ${address} model ${model.spec} ${vcpus} vCPU`);
-    await sessions.send(sessionId, firstPrompt({ name, repo, isPrivate, branch: req.branch, brief: req.brief, agentsMd, repoDir: REPO_DIR }));
+    familiarLog(name, `[driver] session ${sessionId} address ${address} model ${model.spec} ${vcpus} vCPU${isHosted ? ' (hosted)' : ''}`);
+    if (!isHosted) await sessions.send(sessionId, prompt);
     watch(name);
-    log(`started ${name} (${repo}${isPrivate ? ', private' : ''}) as ${sessionId}`);
+    log(`started ${name} (${repo}${isPrivate ? ', private' : ''}${isHosted ? ', hosted' : ''}) as ${sessionId}`);
   } catch (e) {
     log(`start ${name}: ${e?.stack ?? e}`);
     store.update(name, { status: 'failed', error: String(e?.message ?? e) });
@@ -507,12 +581,14 @@ const tick = async () => {
   for (const req of queue.take()) await startFamiliar(req);
   // fs.watch is the fast path; this poll catches what it misses.
   watchInboxes();
-  for (const rec of store.list()) if (rec.address) await deliver(rec.name);
+  // Not awaited for a hosted familiar: its delivery waits for the network, and the others must not wait with it.
+  for (const rec of store.list()) if (rec.address) { if (rec.host === 'hosted') deliver(rec.name); else await deliver(rec.name); }
   // pi-post heartbeats every 30 s; the overview calls a record stale after 3 minutes.
   if (ticks++ % 15 === 0) {
     writeJson(P.driver, { pid: process.pid, model: main.spec, review: reviewer.spec, image: image.ok ? image.snapshot : null, lastSeen: Date.now() });
     for (const rec of store.list()) if (ACTIVE.has(rec.status)) heartbeat(rec);
-    awake(store.list().some((r) => ACTIVE.has(r.status) && !r.cleaned));
+    // A hosted familiar runs without this Mac, so it does not hold it awake.
+    awake(store.list().some((r) => ACTIVE.has(r.status) && !r.cleaned && r.host !== 'hosted'));
   }
 };
 

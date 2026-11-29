@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { deterministicChecks, modelReview } from './review.mjs';
 import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePaths, slackLine, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
 
-export const REPO_DIR = '/workspace/repo';
+import { PUBLISH_SPEC, REPORT_SPEC, REPO_DIR } from './toolspec.mjs';
+
+export { REPO_DIR };
 
 // Familiars with a request_publish call in flight, before it reaches the approval. A model can call report in the
 // same turn, in parallel, and then reports "no PR" before the publish returns (seen with haiku), so report waits
@@ -51,11 +53,7 @@ function familiarFor(deps, io) {
 /** @param {Deps} deps */
 export function reportTool(deps) {
   return {
-    name: 'report',
-    label: 'Report',
-    description: 'Send your final report to the session that summoned you. Call it at the end of the brief, and again at the end of each later message you are given: what you did, the PR URL if you published one, test results, and anything left open.',
-    inputSchema: { type: 'object', properties: { body: { type: 'string', description: 'The report, plain text, at most 6000 characters.' } }, required: ['body'], additionalProperties: false },
-    replay: 'never',
+    ...REPORT_SPEC,
     async execute(input, io) {
       const { familiar } = familiarFor(deps, io);
       const body = String(input?.body ?? '').slice(0, 6000);
@@ -76,19 +74,7 @@ export function reportTool(deps) {
 /** @param {Deps} deps */
 export function requestPublishTool(deps) {
   return {
-    name: 'request_publish',
-    label: 'Request publish',
-    description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call returns once the user is asked; end your turn then. The result (PR URL, or why not) comes later as a message from the driver, and you report after it. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        title: { type: 'string', description: 'PR title and commit headline: lowercase conventional commit, e.g. "fix(redact): keep trailing newline".' },
-        body: { type: 'string', description: 'PR description: what changes for a user, and why.' },
-      },
-      required: ['title', 'body'],
-      additionalProperties: false,
-    },
-    replay: 'never',
+    ...PUBLISH_SPEC,
     async execute(input, io) {
       const { familiar } = familiarFor(deps, io);
       publishing.add(familiar.name);

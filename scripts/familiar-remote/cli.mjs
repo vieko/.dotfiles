@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // remote-familiar -- summon and watch familiars that run in Vercel Sandbox VMs.
 //
-//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] [-b branch] [-p project] <brief-path | ->
+//   remote-familiar start -r owner/repo [-n name] [-m model] [-c vcpus] [-b branch] [-p project] [--host local|hosted] <brief-path | ->
 //                                         -b: the PR branch, under vieko/ (default vercel-sandbox/<name>)
 //                                         -p: the Linear project, for the gtm Slack one-liner
 //                                         -m: alias or provider/model[:effort] (default: the
 //                                         driver's REMOTE_FAMILIAR_MODEL, fable); -c: 1|2|4|8 (default 4)
+//                                         --host hosted: the agent loop runs on Vercel and goes on while
+//                                         this Mac sleeps; public repositories only (default local)
 //   remote-familiar list [--json]
 //   remote-familiar show <name>
 //   remote-familiar send <name> <text | ->  steer it, or give a done one new work
@@ -100,6 +102,8 @@ switch (cmd) {
     let name = flag('-n');
     const branch = flag('-b');
     const project = flag('-p');
+    const host = flag('--host') ?? 'local';
+    if (host !== 'local' && host !== 'hosted') die('--host must be local or hosted', 2);
     if (project !== undefined && !PROJECT.test(project)) die('-p must be a Linear project name (letters, digits, spaces, hyphens)', 2);
     if (branch !== undefined && !branchAllowed(branch)) die(`-b must be <prefix>/<name> under ${BRANCH_PREFIXES.join(' or ')}`, 2);
     const briefPath = args[0];
@@ -117,7 +121,7 @@ switch (cmd) {
     const login = await vercelLogin();
     if (!login.ok) die(login.message, 3);
     const summoner = process.env.PI_SESSION_ADDRESS;
-    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(branch ? { branch } : {}), ...(project ? { project } : {}), ...(summoner ? { summoner } : {}) });
+    requestQueue(P.root).add({ name, repo, brief, ...(model ? { model } : {}), ...(vcpus ? { vcpus } : {}), ...(branch ? { branch } : {}), ...(project ? { project } : {}), ...(summoner ? { summoner } : {}), ...(host === 'hosted' ? { host } : {}) });
     // Summon ledger, shared with summon-familiar.sh and summon-golem.sh.
     const ledger = join(homedir(), 'scratch', 'logs', 'summons.log');
     mkdirSync(dirname(ledger), { recursive: true });
@@ -130,7 +134,7 @@ switch (cmd) {
     }
     if (!rec) die(`the driver did not take the request in 60 s; see ${DRIVER_LOG}`, 4);
     if (rec.status === 'failed') die(`the driver refused ${name}: ${rec.error}`, 4);
-    process.stdout.write(`summoned: remote familiar ${name} on ${repo}, model ${rec.model}, ${rec.vcpus ?? 4} vCPU\n`);
+    process.stdout.write(`summoned: remote familiar ${name} on ${repo}, model ${rec.model}, ${rec.vcpus ?? 4} vCPU${rec.host === 'hosted' ? ', on the hosted driver' : ''}\n`);
     process.stdout.write(`session: ${rec.sessionId} (pi-post ${rec.address}, sandbox ${rec.sandbox})\n`);
     process.stdout.write(`log: ~/scratch/logs/rfam-${name}.log\n`);
     process.stdout.write(summoner ? `report: to ${summoner} over pi-post\n` : 'report: no PI_SESSION_ADDRESS, the report stays in the familiar record\n');
@@ -140,7 +144,7 @@ switch (cmd) {
     const rows = familiarStore(P.root).list().sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
     if (args.includes('--json')) { process.stdout.write(`${JSON.stringify(rows.map(({ brief, cursor, ...r }) => r))}\n`); break; }
     if (!rows.length) { process.stdout.write('no remote familiars\n'); break; }
-    for (const r of rows) process.stdout.write(`${r.name.padEnd(28)} ${String(r.status).padEnd(17)} ${r.repo}${r.published ? ` ${r.published.pr}` : ''}\n`);
+    for (const r of rows) process.stdout.write(`${r.name.padEnd(28)} ${String(r.status).padEnd(17)} ${(r.host ?? 'local').padEnd(7)} ${r.repo}${r.published ? ` ${r.published.pr}` : ''}\n`);
     break;
   }
   case 'send': {
@@ -167,6 +171,17 @@ switch (cmd) {
     const rec = familiarStore(P.root).get(args[0] ?? '');
     if (!rec?.sessionId) die(`no remote familiar ${args[0]} with a session`, 3);
     if (rec.status !== 'done' && rec.status !== 'failed') die(`${rec.name} is ${rec.status}; clean it when it is done`, 4);
+    if (rec.host === 'hosted') {
+      // The session lives in the deployment's World: it closes the session and deletes the VM and Drive.
+      const { hostedClient, hostedConfig } = await import('./lib/hosted.mjs');
+      const conf = hostedConfig(P.root);
+      if (!conf) die('no hosted.json: this machine cannot reach the hosted driver', 3);
+      let out;
+      try { out = await hostedClient(conf).clean(rec.sessionId); } catch (e) { die(`delete failed: ${e.message}`, 4); }
+      familiarStore(P.root).update(rec.name, { cleaned: Date.now() });
+      process.stdout.write(`${JSON.stringify(out)}\n`);
+      break;
+    }
     const script = `const { deleteSessionSandbox } = await import('durable-harness/sandbox'); console.log(JSON.stringify(await deleteSessionSandbox(${JSON.stringify(rec.sessionId)})));`;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: here, encoding: 'utf8' });
     if (r.status !== 0) die(`delete failed: ${r.stderr.trim().slice(-500)}`, 4);

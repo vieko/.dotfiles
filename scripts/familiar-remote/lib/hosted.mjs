@@ -1,0 +1,167 @@
+// The hosted driver, as this Mac's driver sees it (dotfiles#47). A hosted familiar's agent loop runs on
+// Vercel (../familiar-hosted); this file gives the local driver the same three calls it makes on a local
+// session (send, inspect, liveEntries), over HTTP, so its watcher, its inbox delivery, the publish
+// pipeline and the report run unchanged for both. The Mac is the bridge: when it sleeps, the familiar
+// goes on and its events wait; when it wakes, the watcher reads on from its cursor.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { idleKind, settleIdle } from './idle.mjs';
+
+/** `hosted.json` in the state directory: `{ base, secret, bypass? }`, written by familiar-hosted/deploy.sh. */
+export function hostedConfig(root) {
+  const path = join(root, 'hosted.json');
+  if (!existsSync(path)) return undefined;
+  const c = JSON.parse(readFileSync(path, 'utf8'));
+  if (!/^https?:\/\//.test(c.base ?? '') || !c.secret) throw new Error(`${path}: needs base and secret`);
+  return c;
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * @param {{ base: string, secret: string, bypass?: string }} config
+ * @param {{ fetch?: typeof fetch, ready?: () => Promise<void>, sleep?: (ms: number) => Promise<void>, log?: (m: string) => void, checkMs?: number, now?: () => number }} [io]
+ *   `ready` waits until this Mac is awake and online (the wake gate).
+ */
+export function hostedClient(config, { fetch: fetchFn = globalThis.fetch, ready = async () => {}, sleep = pause, log = () => {}, checkMs = 60_000, now = Date.now } = {}) {
+  const headers = { 'x-familiar-secret': config.secret, ...(config.bypass ? { 'x-vercel-protection-bypass': config.bypass } : {}) };
+
+  // After a request that got no answer, every caller waits before the next one (2 s, doubling to 30 s): the
+  // driver asks every two seconds, and a deployment that is away must not get a request, or a log line, each time.
+  let misses = 0;
+  let notBefore = 0;
+
+  /** One request. An answer that is not this app's JSON, or no answer, is a transport error: `e.transport`. */
+  async function call(method, path, body, timeoutMs = 60_000) {
+    await ready();
+    if (now() < notBefore) await sleep(notBefore - now());
+    let res, data;
+    try {
+      res = await fetchFn(`${config.base}${path}`, { method, headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+      data = await res.json();
+    } catch (e) {
+      const why = res ? `HTTP ${res.status} without JSON (deployment protection, or not this app)` : String(e?.cause?.code ?? e?.message ?? e);
+      notBefore = now() + Math.min(30_000, 2_000 * 2 ** Math.min(misses++, 4));
+      throw Object.assign(new Error(`hosted driver ${method} ${path.split('?')[0]}: ${why}`), { transport: true });
+    }
+    misses = 0;
+    notBefore = 0;
+    if (res.ok) return data;
+    throw Object.assign(new Error(`hosted driver ${method} ${path.split('?')[0]}: ${data?.error ?? res.status}`), { status: res.status, name: data?.name ?? 'Error', transport: res.status >= 502 });
+  }
+
+  const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null)).toString();
+  const sessions = {
+    /** @returns {Promise<string>} the submission id */
+    async send(sessionId, text, kind = 'prompt') {
+      return (await call('POST', '/api/send', { id: sessionId, text, kind })).submissionId;
+    },
+    /** `SessionState`, as far as the driver reads it. */
+    async inspect(sessionId) {
+      const s = await call('GET', `/api/state?${q({ id: sessionId })}`);
+      return { ...s, placed: new Set(s.placed ?? []), withdrawn: new Set(s.withdrawn ?? []) };
+    },
+    /**
+     * The session's live events with a cursor on each, read in a loop of long polls. It never throws: a
+     * request that fails is tried again (a sleeping or offline Mac is the normal case, not a failed familiar).
+     * A run that failed with no event to say so is found by a look at its state every `checkMs`.
+     */
+    async *liveEntries(sessionId, { cursor, signal } = {}) {
+      let failures = 0;
+      let checked = Date.now();
+      while (!signal?.aborted) {
+        let page;
+        try {
+          page = await call('GET', `/api/events?${q({ id: sessionId, cursor })}`, undefined, 45_000);
+          failures = 0;
+        } catch (e) {
+          if (failures++ % 20 === 0) log(`${e.message}; trying again`);
+          if (!e.transport) await sleep(5_000);
+          continue;
+        }
+        for (const entry of page.entries ?? []) yield entry;
+        cursor = page.cursor ?? cursor;
+        if (page.entries?.length) continue;
+        if (Date.now() - checked >= checkMs) {
+          checked = Date.now();
+          const state = await sessions.inspect(sessionId).catch(() => undefined);
+          const kind = state && idleKind(state);
+          if (kind?.kind === 'failed') { yield { value: { type: 'failed', message: kind.message }, cursor }; return; }
+        }
+        await sleep(1_000);
+      }
+    },
+  };
+
+  return {
+    sessions,
+    /** `{ contextHash, agents, deployment }` */
+    info: () => call('GET', '/api/info'),
+    /** @returns {Promise<{ sessionId: string, contextHash: string }>} */
+    start: ({ agent, name, repo, prompt }) => call('POST', '/api/start', { agent, name, repo, prompt }),
+    /** Close the session and delete its VM and Drive. */
+    clean: (sessionId) => call('DELETE', `/api/state?${q({ id: sessionId })}`, undefined, 120_000),
+  };
+}
+
+const HANDLED_KEPT = 50;
+const toolOf = (e) => e?.name ?? e?.toolName;
+const callIdOf = (e) => e?.toolCallId ?? e?.id ?? e?.callId;
+
+/**
+ * A hosted familiar's `report` and `request_publish` only record the call; the work is done here, by the
+ * local driver's own tools, when the call shows up in the session's events:
+ *
+ * - `report` runs at once.
+ * - `request_publish` runs when the turn has ended (the model is told to change no file and to end its
+ *   turn), so the tree the snapshot takes is the one the model meant. The call is written to the record
+ *   first, so a driver restart between the call and the turn's end loses nothing.
+ *
+ * Each call runs once per call id (the ids are kept in the record). A report can go out twice only if the
+ * driver dies between the send and the record; a publish cannot ask the user twice, since a request that
+ * was made is taken up by `resumePublish`.
+ *
+ * @param {AsyncIterable<{ value: any, cursor: string }>} entries the hosted session's live events
+ * @param {{
+ *   get: () => any, update: (patch: object) => void,
+ *   run: (tool: 'report' | 'request_publish', input: object, how?: { resumed: boolean }) => Promise<void>,
+ *   inspect: () => Promise<object>, cursor?: string, log?: (m: string) => void,
+ * }} io
+ */
+export async function* relayHostTools(entries, { get, update, run, inspect, cursor, log = () => {}, idleWait }) {
+  const handled = (id) => (get()?.hostedHandled ?? []).includes(id);
+  const mark = (id, patch = {}) => update({ hostedHandled: [...(get()?.hostedHandled ?? []).filter((x) => x !== id).slice(-(HANDLED_KEPT - 1)), id], ...patch });
+  const publishHeld = async () => {
+    const held = get()?.hostedPublish;
+    if (!held) return false;
+    // `started` goes into the record before the run: a run cut by a driver restart may have asked the user already.
+    update({ hostedPublish: { ...held, started: true } });
+    await run('request_publish', held.input, { resumed: Boolean(held.started) }).catch((e) => log(`request_publish ${held.id}: ${e?.stack ?? e}`));
+    mark(held.id, { hostedPublish: undefined });
+    return true;
+  };
+
+  // A publish call the last driver saw but did not run: if its turn's end was read already, no idle follows.
+  if (get()?.hostedPublish && idleKind(await inspect().catch(() => ({}))).kind === 'turn-end' && await publishHeld()) {
+    yield { value: { type: 'turn' }, cursor };
+    yield { value: { type: 'idle' }, cursor };
+  }
+
+  for await (const entry of entries) {
+    const e = entry.value;
+    if (e?.type === 'tool_start' && (toolOf(e) === 'report' || toolOf(e) === 'request_publish')) {
+      const id = callIdOf(e) ?? `${toolOf(e)}:${entry.cursor}`;
+      const input = e.args ?? e.input ?? {};
+      if (!handled(id)) {
+        if (toolOf(e) === 'report') {
+          await run('report', input).catch((err) => log(`report ${id}: ${err?.stack ?? err}`));
+          mark(id);
+        } else update({ hostedPublish: { id, input } });
+      }
+    }
+    // An idle also comes at each drive end mid-turn; the publish waits for the turn's real end.
+    if (e?.type === 'idle' && get()?.hostedPublish && (await settleIdle(inspect, idleWait).catch(() => ({ kind: 'turn-end' }))).kind !== 'mid-turn') await publishHeld();
+    yield entry;
+  }
+}
