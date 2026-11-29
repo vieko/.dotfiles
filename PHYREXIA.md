@@ -64,12 +64,21 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   A turn that ends with no text and no report gets one "continue"
   message from the driver before the summoner hears it went idle (drill:
   `REMOTE_FAMILIAR_DRILL_EMPTY_IDLE=1` treats the first idle as empty).
-  A session whose run fails tells the summoner why, and later messages
-  to it are dropped with a reply instead of retried. The driver holds
+  A session whose run fails tells the summoner why, saves the VM's diff
+  (untracked files too) as `~/scratch/logs/rfam-<name>/failed-*.patch`
+  and names it in that message; later messages to it are dropped with a
+  reply instead of retried. The driver holds
   the Mac awake (`caffeinate -i`) while a familiar is live: the runs
-  are driven from this host, and a sleep in the middle of a long command
-  has failed a session on replay. Closing the lid on battery still
-  sleeps it.
+  are driven from this host. Closing the lid on battery still sleeps
+  it, so the driver also waits out a sleep: after its clock jumps
+  (sleep, a dark wake, SIGSTOP) it starts no drive and no model call
+  until it has run for 30 s and reaches the model gateway, and a model
+  call that fails waits for the network instead of failing its step.
+  The reason: in durable-harness 0.0.2 a session with one failed model
+  step fails on its next replay ("model:N replayed with a different
+  context"), which is what a wake without network did to GTMENG-5236.
+  Drill: `scripts/familiar-remote/drill/wake-drill.sh` (its own driver,
+  state directory and proxy; the launchd driver is not touched).
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card

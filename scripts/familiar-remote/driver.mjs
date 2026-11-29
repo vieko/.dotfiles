@@ -21,6 +21,9 @@ import { stsMinter, usesSts } from './lib/ghsts.mjs';
 import { imageStatus, REGION } from './lib/image.mjs';
 import { instructions, firstPrompt } from './lib/prompt.mjs';
 import { claim, consume, formatDelivery, routeFor, senderOf, wasSubmitted, watchInbox } from './lib/inbox.mjs';
+import { abortableSleep, gatedHandler, gatedStream, probeOnline, wakeGate } from './lib/gate.mjs';
+import { settleIdle } from './lib/idle.mjs';
+import { saveFailedWork, salvageNote } from './lib/salvage.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-golem-sandbox).
@@ -153,6 +156,17 @@ const boxFor = (vcpus) => sandbox({
 });
 const world = createWorld({ dataDir: P.world, recoverActiveRuns: true });
 
+// No drive and no model call while this Mac has just woken or is offline (lib/gate.mjs).
+const gate = wakeGate({ probe: probeOnline(), log }).start();
+const stream = gatedStream(models.streamSimple.bind(models), gate);
+// A model step that fails stays in the log, and durable-harness 0.0.2 then rebuilds the transcript one
+// message too long on every later replay: the session fails at its next drive ("model:N replayed with a
+// different context"). So a model call gets more attempts than the default 3, each behind the gate.
+const MODEL_ATTEMPTS = 8;
+// Drills only: a short drive, so a drill crosses several drive ends (default ten minutes), and durable-harness's own log.
+const drillInvocationMs = Number(process.env.REMOTE_FAMILIAR_DRILL_INVOCATION_MS) || undefined;
+const harnessLog = process.env.REMOTE_FAMILIAR_HARNESS_LOG === '1' ? (message, fields) => log(`[durable-harness] ${message}${fields ? ` ${JSON.stringify(fields)}` : ''}`) : undefined;
+
 // One durable-harness agent per model and VM size, made on first use. durable-harness routes each queue
 // message to the agent whose name its run records, so every name a live session carries needs its agent
 // in this process: the ones for existing familiars are made below, before the World starts.
@@ -165,7 +179,10 @@ function agentFor({ name, spec, vcpus }) {
     world,
     name,
     model: m.model,
-    streamFn: models.streamSimple.bind(models),
+    streamFn: stream,
+    modelAttempts: MODEL_ATTEMPTS,
+    ...(drillInvocationMs ? { maxInvocationMs: drillInvocationMs } : {}),
+    ...(harnessLog ? { log: harnessLog } : {}),
     thinkingLevel: m.thinkingLevel,
     getApiKey: () => getGatewayKey(),
     instructions: instructions(),
@@ -196,7 +213,7 @@ if (stale.length && process.env.REMOTE_FAMILIAR_FORCE !== '1') {
 for (const rec of store.list()) if (rec.sessionId) {
   try { agentOf(rec); } catch (e) { log(`agent for ${rec.name}: ${e.message}`); }
 }
-world.registerHandler(QUEUE_PREFIX, queueHandler(world));
+world.registerHandler(QUEUE_PREFIX, gatedHandler(queueHandler(world), gate));
 await world.start?.();
 log(`driver ${process.pid} up: default model ${main.spec}, ${DEFAULT_VCPUS} vCPU, review ${reviewer.spec}, world ${P.world}`);
 
@@ -259,7 +276,7 @@ async function finish(name, lastText, idleAt, empty = false) {
   return true;
 }
 
-/** The session's run failed in durable-harness: no turn follows and messages to it fail. Say why, once. */
+/** The session's run failed in durable-harness: no turn follows and messages to it fail. Save its work and say why, once. */
 async function runFailed(name, message) {
   const rec = store.get(name);
   if (!rec || rec.runFailed) return;
@@ -267,8 +284,13 @@ async function runFailed(name, message) {
   heartbeat(store.get(name), false);
   familiarLog(name, `[driver] run failed: ${message}`);
   log(`${name}: run failed: ${message}`);
+  // The VM outlives the session: keep its diff here. Bounded, so the message below is never held for long.
+  await Promise.race([gate.ready(), abortableSleep(60_000)]);
+  const saved = await saveFailedWork({ vm: () => vmFor(rec.sessionId), repoDir: REPO_DIR, dir: logDir(name) });
+  store.update(name, { failedWork: saved });
+  familiarLog(name, `[driver] ${saved.path ? `work saved: ${saved.path}` : saved.empty ? 'no changed file to save' : `work not saved: ${saved.error}`}`);
   if (rec.summoner) {
-    const body = `Remote familiar ${name} (${rec.repo}): its session failed, so it stopped and cannot take more messages.\n\nReason: ${message}\n\nNothing more is published. Its VM is kept until \`cli.mjs clean ${name}\`; start a new familiar to continue the work.`;
+    const body = `Remote familiar ${name} (${rec.repo}): its session failed, so it stopped and cannot take more messages.\n\nReason: ${message}\n\n${salvageNote(saved, { name, repo: rec.repo })}\n\nNothing more is published. Its VM is kept until \`cli.mjs clean ${name}\`; start a new familiar to continue the work.`;
     try { await piPost(rec.summoner, `rfam:${name}`, body); } catch (e) { log(`failure report for ${name} failed: ${e.message}`); }
   }
 }
@@ -303,6 +325,14 @@ async function watch(name) {
       if (e.type === 'turn') worked = true;
       if (++n % 20 === 0) store.update(name, { cursor });
       if (e.type === 'idle' && worked && !store.get(name)?.runFailed) {
+        // An idle also comes each time a drive ends mid-turn; only the session's state tells (lib/idle.mjs).
+        const idle = await settleIdle(() => agentOf(rec).inspect(rec.sessionId)).catch((err) => { log(`inspect ${name}: ${err.message}`); return { kind: 'turn-end' }; });
+        if (idle.kind === 'mid-turn') continue;
+        if (idle.kind === 'failed') {
+          if (text.trim()) familiarLog(name, text.trim());
+          await serial(name, () => runFailed(name, idle.message));
+          break;
+        }
         if (text.trim()) familiarLog(name, text.trim());
         store.update(name, { cursor });
         const idleAt = Date.now();
@@ -510,6 +540,7 @@ const pollTimer = setInterval(() => tick().catch((e) => log(`tick: ${e?.stack ??
 const shutdown = () => {
   stopping = true;
   clearInterval(pollTimer);
+  gate.stop();
   caffeinate?.kill();
   for (const rec of store.list()) if (ACTIVE.has(rec.status)) heartbeat(rec, false);
   // Only this driver's own record: a second driver refused at start must not blank the running one's.
