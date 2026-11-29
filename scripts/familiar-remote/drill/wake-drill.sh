@@ -10,7 +10,10 @@
 #
 # It ends with drill/check-run.mjs on the session's event files and deletes the VM (KEEP_VM=1 keeps it).
 #
-# Env: STOPS (4), STOP_S (75), CUT_S (240), INVOCATION_MS (180000), DRILL_DIR (/tmp/rf-wake-drill), PORT (18999)
+# Env: STOPS (4), STOP_S (75), CUT_S (240), INVOCATION_MS (180000), RUNS (1), DRILL_DIR (/tmp/rf-wake-drill), PORT (18999)
+#
+# A plain drive end, with no stop and no cut (the familiar must get no "continue" nudge):
+#   STOPS=0 RUNS=2 INVOCATION_MS=120000 drill/wake-drill.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 name=${1:-rf-wake-drill}
@@ -42,25 +45,30 @@ This is a drill. Change no file and do not call request_publish.
 1. Clone the repository as you were told.
 2. Run this exact command in one bash call, with a timeout of 150 seconds:
    for i in $(seq 1 9); do sleep 10; echo tick $i; done
-   If the call is cut off, or returns an error instead of "tick 9", write down the error text and run the same command again. Repeat until one call prints "tick 9".
+   If the call is cut off, or returns an error instead of "tick 9", write down the error text and run the same command again. Repeat until RUNS calls have printed "tick 9", one call after the other, never two at once.
 3. Then call report with: how many bash calls the command took, and the error text of each call that failed.
 BRIEF
+sed -i '' "s/RUNS calls have/${RUNS:-1} call(s) have/" "$brief"
 node cli.mjs start -r vieko/pi-redact -n "$name" -m haiku -c 2 "$brief"
 flog=$logs/rfam-$name.log
 until grep -q 'seq 1 9' "$flog" 2>/dev/null; do sleep 2; done
 say "the command runs"
 sleep 15
 
-for i in $(seq 1 "$stops"); do
+i=0
+while [ "$i" -lt "$stops" ]; do
+  i=$((i + 1))
   kill -STOP "$driver"; say "stop $i of $stops (${stopS} s)"
   sleep "$stopS"
   if [ "$i" = "$stops" ]; then kill -USR1 "$proxy"; say "network cut"; fi
   kill -CONT "$driver"; say "resume $i"
   [ "$i" = "$stops" ] || sleep 2
 done
-say "awake and offline for ${cutS} s"
-sleep "$cutS"
-kill -USR2 "$proxy"; say "network back"
+if [ "$stops" -gt 0 ]; then
+  say "awake and offline for ${cutS} s"
+  sleep "$cutS"
+  kill -USR2 "$proxy"; say "network back"
+fi
 
 for i in $(seq 1 180); do
   status=$(node cli.mjs list --json | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.name===process.argv[1]);console.log(r?.status,r?.reported?"reported":"")' "$name")
