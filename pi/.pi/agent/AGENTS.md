@@ -172,15 +172,13 @@ Sequence:
    Add `--for checks,review` only where a review is required).
 2. Run `~/.scripts/pr-merge.sh <n>` from the repo. It refuses a PR that
    is not CLEAN, squash-merges (never `--delete-branch`: gh 2.99+ also
-   removes the head branch's worktree), confirms `MERGED`, waits for the
-   linked Linear issue to reach Done (the GitHub integration moves it
-   within seconds) and reports it, then removes the worktree unless a
+   removes the head branch's worktree), confirms `MERGED`, names the linked
+   Linear issue (it does not check it), then removes the worktree unless a
    process runs there or it is dirty, deletes the local branch, and
    deletes the remote one unless a stacked PR uses it as its base.
    Exit 3 means merged with cleanup left; the output says what.
 3. Close the loop: confirm the linked Linear issue through the Linear
-   MCP server, not the script. Agent shells have no Linear token, so
-   `pr-merge.sh` usually cannot check it. Read the issue after the merge:
+   MCP server. Read the issue after the merge:
    it should be Done (move it only if it did not move, and never in the
    same parallel batch as the merge), and in the active cycle (set
    `cycle` with `save_issue` if not; GTMENG has cycle auto-add off). Close
