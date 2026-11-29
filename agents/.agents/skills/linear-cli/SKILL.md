@@ -268,8 +268,7 @@ keep them in sync with this table when a filter changes.
   When you move one of my GTMENG issues to a started state, or file one
   and do it in the same session, set `cycle` to the active cycle
   (MCP `save_issue` takes `cycle`). After a merge, the agent checks the
-  merged issue through MCP (`pr-merge.sh` does it only in a shell with a
-  Linear token, which agent shells lack), and `linear-cycle-sync.sh [--apply]` sweeps the rest (started,
+  merged issue through MCP (`pr-merge.sh` only names it), and `linear-cycle-sync.sh [--apply]` sweeps the rest (started,
   or completed since the cycle began; no saga parents). Backlog and
   unstarted Todo stay out: putting planned Todo work into the current or
   next cycle is a planning call, so propose it, do not add it without Vieko.

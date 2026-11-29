@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # pr-merge.sh -- squash-merge a green PR and close the loop: confirm the
-# merge, report the linked Linear issue's state, remove the worktree, delete
+# merge, name the linked Linear issue, remove the worktree, delete
 # the branch locally and on origin. The merge sequence from the global
 # AGENTS.md ("PR announcements"), as one command.
 #
 # Usage:
-#   pr-merge.sh <pr> [--dry-run] [--allow-unstable] [--keep-branch] [--no-linear]
+#   pr-merge.sh <pr> [--dry-run] [--allow-unstable] [--keep-branch]
 #
 #   Run it inside the repo (main checkout or any worktree of it).
 #   --dry-run         print what it would do; change nothing.
 #   --allow-unstable  merge when GitHub reports UNSTABLE (required checks
 #                     pass, a non-required one failed). Default: refuse.
 #   --keep-branch     merge only; leave worktree and branches alone.
-#   --no-linear       skip the Linear state check and the cycle step.
+#   --no-linear       accepted for old callers; does nothing.
 #
 # It never bypasses anything: no --admin, no force. A PR that is not CLEAN
 # (BLOCKED, BEHIND, DIRTY, a pending check) exits 1 with the reason; wait
@@ -27,13 +27,13 @@
 # dismissing a finding is the user's decision (vc security vulnerabilities
 # dismiss). PR_WAIT_VERCEL_SCOPE overrides the Vercel team.
 #
-# Linear: the GitHub integration moves a linked issue to Done about 3 s after
-# the merge (measured 2026-11-15 on 7 PRs). The script waits up to 30 s and
-# reports the state; it does not change it, but it adds my GTMENG issue to
-# the active cycle (linear-cycle-sync.sh). Agents that set Done in the same
-# batch as the merge raced the integration and reported "left at In Progress"
-# 10 times in week 46.
-#
+# Linear: the script names the issue key from the branch and does not call
+# Linear. Agents run almost every merge and their shells have no Linear
+# token, so a check here only ever failed. The GitHub integration moves the
+# issue to Done within seconds; the agent confirms Done and the active cycle
+# through the Linear MCP server (global AGENTS.md, merge step 3), and
+# linear-cycle-sync.sh --apply sweeps the cycle for merges made by hand.
+
 # Cleanup safety: a worktree stays when a process has its cwd in it (lsof) or
 # it has uncommitted changes. The remote branch stays when an open PR uses it
 # as its base (a stacked PR) or the PR comes from a fork. `gh pr merge
@@ -47,20 +47,20 @@ set -uo pipefail
 
 die() { echo "error: $*" >&2; exit 2; }
 
-pr="" allow_unstable=0 keep_branch=0 linear=1 dry=0
+pr="" allow_unstable=0 keep_branch=0 dry=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry=1 ;;
     --allow-unstable) allow_unstable=1 ;;
     --keep-branch) keep_branch=1 ;;
-    --no-linear) linear=0 ;;
+    --no-linear) ;;
     -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
     -*) die "unknown flag $1" ;;
     *) [[ -z "$pr" ]] || die "one PR at a time"; pr=${1#\#} ;;
   esac
   shift
 done
-[[ "$pr" =~ ^[0-9]+$ ]] || die "usage: pr-merge.sh <pr number> [--allow-unstable] [--keep-branch] [--no-linear]"
+[[ "$pr" =~ ^[0-9]+$ ]] || die "usage: pr-merge.sh <pr number> [--allow-unstable] [--keep-branch]"
 command -v gh >/dev/null || die "gh not found"
 git rev-parse --git-dir >/dev/null 2>&1 || die "run it inside the repo"
 
@@ -129,30 +129,9 @@ fi
 sha=$(field '.mergeCommit.oid // ""' | cut -c1-10)
 (( dry )) || echo "[OK] #$pr merged ${sha:+as $sha}"
 
-# Linear: the issue key comes from the branch (vieko/gtmeng-4761 -> GTMENG-4761).
-if (( linear && !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | head -1) && [[ -n "$key" ]] && command -v linear >/dev/null; then
-  key=$(tr 'a-z' 'A-Z' <<<"$key") lstate="" lerr=""
-  # linearis returns the state name only (no type), so match final names.
-  final='^(Done|Canceled|Cancelled|Duplicate|Closed|Released)$'
-  for _ in {1..10}; do
-    # Keep the output on a non-zero exit: that is where linearis puts its error.
-    out=$(linear issues read "$key" --fields state.name 2>&1) || true
-    # linearis prints {"error": ...} on stderr when it has no token (an agent shell without the
-    # login env) or the issue does not exist; say which instead of guessing "not found".
-    lerr=$(jq -r '.error // ""' <<<"$out" 2>/dev/null) || lerr=""
-    lstate=$(jq -r '.state.name // ""' <<<"$out" 2>/dev/null) || lstate=""
-    [[ -n "$lerr" || -z "$lstate" || "$lstate" =~ $final ]] && break
-    sleep 3
-  done
-  if [[ "$lerr" == *"API token"* ]]; then echo "[WARN] $key: Linear not checked: no Linear token in this shell; an agent checks Done and the cycle through the Linear MCP server, a person by hand"
-  elif [[ -n "$lerr" ]]; then echo "[INFO] $key: Linear says: $lerr"
-  elif [[ -z "$lstate" ]]; then echo "[INFO] $key: not found in Linear (or no access); check by hand if it is an issue"
-  elif [[ "$lstate" =~ $final ]]; then echo "[OK] $key: $lstate"
-  else echo "[WARN] $key: still $lstate after 30 s; move it only if the work is complete"; fi
-  # Finished work joins the active cycle (rule (b), linear-cli skill).
-  if [[ -n "$lstate" ]] && command -v linear-cycle-sync.sh >/dev/null; then
-    linear-cycle-sync.sh --issue "$key" --apply --quiet || echo "[WARN] $key: could not add it to the active cycle"
-  fi
+# Linear: name the issue (vieko/gtmeng-4761 -> GTMENG-4761); the caller checks it (see the header).
+if (( !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | head -1) && [[ -n "$key" ]]; then
+  echo "[INFO] Linear issue: $(tr 'a-z' 'A-Z' <<<"$key") (not checked here; confirm Done and the cycle)"
 fi
 
 (( keep_branch )) && exit 0

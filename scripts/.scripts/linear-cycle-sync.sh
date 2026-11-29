@@ -14,7 +14,7 @@
 # Usage:
 #   linear-cycle-sync.sh                    # list what would move
 #   linear-cycle-sync.sh --apply            # move them
-#   linear-cycle-sync.sh --issue GTMENG-123 [--apply]   # one issue (pr-merge.sh)
+#   linear-cycle-sync.sh --issue GTMENG-123 [--apply]   # one issue
 #   linear-cycle-sync.sh --quiet ...        # print only changes and errors
 #
 # Needs LINEAR_API_TOKEN (the .bash_exports bridge) or LINEAR_API_KEY.
