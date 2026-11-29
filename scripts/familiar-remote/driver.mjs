@@ -259,6 +259,20 @@ async function finish(name, lastText, idleAt, empty = false) {
   return true;
 }
 
+/** The session's run failed in durable-harness: no turn follows and messages to it fail. Say why, once. */
+async function runFailed(name, message) {
+  const rec = store.get(name);
+  if (!rec || rec.runFailed) return;
+  store.update(name, { status: 'failed', runFailed: message, error: message, endedAt: Date.now() });
+  heartbeat(store.get(name), false);
+  familiarLog(name, `[driver] run failed: ${message}`);
+  log(`${name}: run failed: ${message}`);
+  if (rec.summoner) {
+    const body = `Remote familiar ${name} (${rec.repo}): its session failed, so it stopped and cannot take more messages.\n\nReason: ${message}\n\nNothing more is published. Its VM is kept until \`cli.mjs clean ${name}\`; start a new familiar to continue the work.`;
+    try { await piPost(rec.summoner, `rfam:${name}`, body); } catch (e) { log(`failure report for ${name} failed: ${e.message}`); }
+  }
+}
+
 async function watch(name) {
   if (watching.has(name)) return;
   watching.add(name);
@@ -281,9 +295,14 @@ async function watch(name) {
       }
       if (e.type === 'tool_end' && (e.name ?? e.toolName) === 'request_publish') store.update(name, { status: 'running' });
       if (e.type === 'error') familiarLog(name, `[error] ${JSON.stringify(e).slice(0, 500)}`);
+      if (e.type === 'failed') {
+        if (text.trim()) familiarLog(name, text.trim());
+        await serial(name, () => runFailed(name, String(e.message ?? 'the run failed')));
+        break;
+      }
       if (e.type === 'turn') worked = true;
       if (++n % 20 === 0) store.update(name, { cursor });
-      if (e.type === 'idle' && worked) {
+      if (e.type === 'idle' && worked && !store.get(name)?.runFailed) {
         if (text.trim()) familiarLog(name, text.trim());
         store.update(name, { cursor });
         const idleAt = Date.now();
@@ -315,7 +334,7 @@ async function deliverNow(name) {
     if (route === 'drop' || outdated) {
       consume(path);
       const back = message.replyTo ?? (message.from?.kind === 'session' ? message.from.address : undefined);
-      const why = outdated ? 'was made by an older driver (other instructions or tools), and waking it would fail its session' : 'has no session any more (its sandbox was cleaned)';
+      const why = outdated ? 'was made by an older driver (other instructions or tools), and waking it would fail its session' : rec.runFailed ? `has no session any more (its run failed: ${rec.runFailed.slice(0, 200)})` : 'has no session any more (its sandbox was cleaned)';
       if (back) piPost(back, `rfam:${name}`, `Remote familiar ${name} ${why}, so your message was not delivered. Start a new familiar for more work.`).catch(() => {});
       familiarLog(name, `[driver] dropped a message from ${sender}: no session`);
       continue;
@@ -330,7 +349,18 @@ async function deliverNow(name) {
     if (sent) familiarLog(name, `[driver] ${message.id} was already in the session; not sent again`);
     else {
       store.update(name, { delivering: { id: message.id, at: Date.now() } });
-      await agentOf(rec).send(rec.sessionId, text, kind);
+      try {
+        await agentOf(rec).send(rec.sessionId, text, kind);
+      } catch (e) {
+        // The session's run ended (a failed run has no hook): retrying would loop forever. Drop it and say so.
+        if (e?.name !== 'HookNotFoundError') throw e;
+        await runFailed(name, 'its session no longer takes messages (the run ended)');
+        store.update(name, { delivering: undefined });
+        consume(path);
+        const back = message.replyTo ?? (message.from?.kind === 'session' ? message.from.address : undefined);
+        if (back) piPost(back, `rfam:${name}`, `Remote familiar ${name}'s session failed, so your message was not delivered. Start a new familiar for more work.`).catch(() => {});
+        continue;
+      }
       // Drill: die between the send and its record, the crash this guards (PHYREXIA.md).
       if (process.env.REMOTE_FAMILIAR_DRILL_CRASH_AFTER_SEND === '1') { log(`drill: crash after sending ${message.id}`); process.exit(9); }
     }
@@ -452,14 +482,35 @@ const tick = async () => {
   if (ticks++ % 15 === 0) {
     writeJson(P.driver, { pid: process.pid, model: main.spec, review: reviewer.spec, image: image.ok ? image.snapshot : null, lastSeen: Date.now() });
     for (const rec of store.list()) if (ACTIVE.has(rec.status)) heartbeat(rec);
+    awake(store.list().some((r) => ACTIVE.has(r.status) && !r.cleaned));
   }
 };
+
+// The driver runs each familiar's session from this Mac: idle sleep stops every run mid-turn, and a
+// long command cut off that way can fail its session on replay. Hold the Mac awake while one is live.
+// (`caffeinate -i` stops idle sleep only; closing the lid on battery still sleeps.)
+let caffeinate;
+function awake(on) {
+  if (process.platform !== 'darwin' || on === !!caffeinate) return;
+  if (on) {
+    try {
+      caffeinate = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+      caffeinate.on('exit', () => { caffeinate = undefined; });
+      log('holding the Mac awake: a familiar is live');
+    } catch (e) { log(`caffeinate: ${e.message}`); }
+  } else {
+    caffeinate.kill();
+    caffeinate = undefined;
+    log('letting the Mac sleep: no familiar is live');
+  }
+}
 await tick();
 const pollTimer = setInterval(() => tick().catch((e) => log(`tick: ${e?.stack ?? e}`)), 2_000);
 
 const shutdown = () => {
   stopping = true;
   clearInterval(pollTimer);
+  caffeinate?.kill();
   for (const rec of store.list()) if (ACTIVE.has(rec.status)) heartbeat(rec, false);
   // Only this driver's own record: a second driver refused at start must not blank the running one's.
   if (readJson(P.driver)?.pid === process.pid) try { writeFileSync(P.driver, `${JSON.stringify({ pid: null, lastSeen: Date.now() })}\n`); } catch {}
