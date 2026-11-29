@@ -1,0 +1,28 @@
+{
+  "name": "remote-familiar-hosted",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node sync-shared.mjs",
+    "local": "node sync-shared.mjs && node local.mjs",
+    "vercel-json": "durable-harness vercel-json --write"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.0.4",
+    "@earendil-works/pi-ai": "1.0.4",
+    "@vercel/oidc": "3.2.0",
+    "@vercel/sandbox": "3.8.0",
+    "durable-harness": "0.0.2"
+  },
+  "engines": {
+    "node": "26.x"
+  },
+  "overrides": {
+    "@workflow/world-local": "5.1.2",
+    "@workflow/world-vercel": "5.2.3",
+    "@workflow/world": "5.0.5",
+    "@workflow/utils": "5.0.2",
+    "@workflow/errors": "5.0.5",
+    "@workflow/serde": "5.0.0"
+  }
+}
