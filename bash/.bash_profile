@@ -145,6 +145,31 @@ if [[ -z "$AI_GATEWAY_API_KEY" ]] && command -v op &>/dev/null; then
     echo "[op] 1Password secrets not loaded (app locked or not ready). Run: op-hydrate" >&2
 fi
 
+# Daily Linear cycle sweep: put my started and finished GTMENG issues in the
+# active cycle (linear-cycle-sync.sh). It runs here because a login shell is
+# the one place that has the Linear key without a stored copy: a launchd job
+# could not answer the 1Password prompt. At most once a day, in the
+# background, from the first login shell that has the key; a failed run says
+# so at the next login. Agent shells have no key and skip it.
+_lcsState="$HOME/.local/state/linear-cycle-sync"
+if [[ -n "${LINEAR_API_KEY:-${LINEAR_API_TOKEN:-}}" ]] && command -v linear-cycle-sync.sh &>/dev/null; then
+    _lcsToday=$(date +%F)
+    if [[ -f "$_lcsState/failed" ]]; then
+        echo "[linear] the last daily cycle sweep failed; see $_lcsState/last.log" >&2
+    fi
+    if [[ "$(cat "$_lcsState/day" 2>/dev/null)" != "$_lcsToday" ]] && mkdir -p "$_lcsState" \
+            && mkdir "$_lcsState/lock" 2>/dev/null; then
+        echo "$_lcsToday" > "$_lcsState/day"
+        ( { linear-cycle-sync.sh --apply --quiet > "$_lcsState/last.log" 2>&1 \
+              && rm -f "$_lcsState/failed" || touch "$_lcsState/failed"; } ; rmdir "$_lcsState/lock" ) &>/dev/null &
+        disown
+    fi
+    # A lock left by a shell that died mid-run would block every later day.
+    find "$_lcsState/lock" -maxdepth 0 -mmin +30 -exec rmdir {} + 2>/dev/null
+    unset _lcsToday
+fi
+unset _lcsState
+
 # op-less hosts (e.g. chaos): hydrate the gateway key from Pi's auth.json,
 # where /login stores a literal key. On op-enabled hosts this is skipped --
 # op inject above already provided it (and Pi's auth.json holds an env-ref
