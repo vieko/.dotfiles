@@ -35,6 +35,11 @@ scripts/sandbox/node_modules/
 # Remote-familiar driver deps and its link to the sandbox lane's Vercel project.
 scripts/familiar-remote/node_modules/
 scripts/familiar-remote/.vercel
+# Hosted remote-familiar driver (spike): deps, its Vercel link and build output, files copied from the local driver, local World data.
+scripts/familiar-hosted/node_modules/
+scripts/familiar-hosted/.vercel/
+scripts/familiar-hosted/shared/
+scripts/familiar-hosted/.workflow-data/
 scripts/familiar-remote/.workflow-data/
 
 # Generated per host by claude/.claude/setup-claude.sh from settings.base.json + hosts/settings.<host>.json.

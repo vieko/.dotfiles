@@ -1,0 +1,15 @@
+{
+  "functions": {
+    "api/flow.mjs": {
+      "maxDuration": "max",
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "__harness_wkf_workflow_*",
+          "retryAfterSeconds": 5,
+          "initialDelaySeconds": 0
+        }
+      ]
+    }
+  }
+}
