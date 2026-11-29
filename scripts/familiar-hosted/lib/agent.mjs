@@ -69,7 +69,8 @@ const requestPublishTool = {
   },
 };
 
-const invocationMs = Number(process.env.HOSTED_FAMILIAR_INVOCATION_MS) || undefined;
+// Drills only: a short invocation, so a drill crosses several (default: durable-harness's ten minutes).
+const invocationMs = Number(process.env.HOSTED_FAMILIAR_DRILL_INVOCATION_MS) || undefined;
 const make = (name, { model, thinkingLevel }, vcpus) => pi({
   name,
   model,
