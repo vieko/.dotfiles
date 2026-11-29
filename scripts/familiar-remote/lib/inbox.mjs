@@ -92,10 +92,10 @@ export function formatDelivery(message, { parent } = {}) {
  * What the driver does with a message for this familiar:
  * - `steer`: a turn runs, the message lands after its current tool round.
  * - `wake`: the familiar is done (or failed with a live session); the message is a new turn.
- * - `drop`: no session to deliver to (cleaned, or never started); tell the sender.
+ * - `drop`: no session to deliver to (cleaned, never started, or its run failed); tell the sender.
  */
 export function routeFor(rec) {
-  if (!rec?.sessionId || rec.cleaned) return 'drop';
+  if (!rec?.sessionId || rec.cleaned || rec.runFailed) return 'drop';
   if (rec.status === 'starting' || rec.status === 'running' || rec.status === 'waiting-approval') return 'steer';
   return 'wake';
 }

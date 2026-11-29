@@ -66,6 +66,7 @@ test('a message from the Sigil overview gets the user stamp, and only that exact
 });
 
 test('routeFor: steer a running familiar, wake a done one, drop one with no session', () => {
+  assert.equal(routeFor({ sessionId: 'w', status: 'failed', runFailed: 'restarted too many times' }), 'drop');
   for (const status of ['starting', 'running', 'waiting-approval']) assert.equal(routeFor({ sessionId: 'w', status }), 'steer');
   assert.equal(routeFor({ sessionId: 'w', status: 'done' }), 'wake');
   assert.equal(routeFor({ sessionId: 'w', status: 'failed' }), 'wake');

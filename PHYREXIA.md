@@ -61,6 +61,12 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   A turn that ends with no text and no report gets one "continue"
   message from the driver before the summoner hears it went idle (drill:
   `REMOTE_FAMILIAR_DRILL_EMPTY_IDLE=1` treats the first idle as empty).
+  A session whose run fails tells the summoner why, and later messages
+  to it are dropped with a reply instead of retried. The driver holds
+  the Mac awake (`caffeinate -i`) while a familiar is live: the runs
+  are driven from this host, and a sleep in the middle of a long command
+  has failed a session on replay. Closing the lid on battery still
+  sleeps it.
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card
