@@ -84,9 +84,11 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   familiar goes on while the Mac sleeps. The Mac's driver is its bridge:
   reports, messages, the approval inbox and the PR still happen here,
   with the Mac's GitHub login, and wait while the Mac is away. Pick it
-  for long work on a public repository that should survive a closed
-  lid; keep local for private repositories (the deployment mints no
-  clone token yet) and for drills. Never deploy the hosted driver while
+  for long work that should survive a closed lid; keep local for
+  drills and for a private repository the deployment does not list
+  (`remote-familiar start` says which it clones; none until its
+  gh-sts policy is live, see `scripts/familiar-hosted/README.md`).
+  Never deploy the hosted driver while
   a hosted familiar is live (`deploy.sh` refuses).
   A publish needs this Mac's Vercel login, which lives about eight
   hours: after a night, run `vercel logout && vercel login` before the

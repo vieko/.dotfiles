@@ -14,7 +14,8 @@ import { vercelAIGatewayProvider } from '@earendil-works/pi-ai/providers/vercel-
 import { sandbox } from 'durable-harness';
 import { pi, createCodingTools } from 'durable-harness/pi';
 import { instructions } from '../shared/prompt.mjs';
-import { policyFor } from '../shared/network.mjs';
+import { stsMinter } from '../shared/ghsts.mjs';
+import { cloneConfig, cloneRules } from '../shared/clone.mjs';
 import { agentName, VCPUS } from '../shared/model.mjs';
 import { contextHash, PUBLISH_SPEC, REPORT_SPEC } from '../shared/toolspec.mjs';
 
@@ -37,12 +38,22 @@ const boxFor = (vcpus) => sandbox({
   driveSize: 32 * 1024 ** 3,
   idleMs: 10 * 60_000,
   commandTimeoutMs: 20 * 60_000,
-  // Public repositories only: a private clone needs a token in a network rule, and this deployment mints none yet.
-  network: () => policyFor({ private: false }),
+  // Called on every attach: a private repository this deployment may clone gets git read access to it (shared/clone.mjs).
+  network: (session) => clone.network(session),
   budget: { sessionUsd: Number(process.env.HOSTED_FAMILIAR_SESSION_USD || 25), vmSeconds: Number(process.env.HOSTED_FAMILIAR_VM_SECONDS || 3 * 3600) },
 });
 
 let first;
+const cloneSet = cloneConfig();
+/** The clone credential for private repositories; without HOSTED_FAMILIAR_GH_STS_POLICY and _REPOS nothing is minted. */
+export const clone = cloneRules({
+  config: cloneSet,
+  // No answer in 15 s is no token for this attach; the next attach asks again.
+  minter: cloneSet && stsMinter({ getOidc: () => getVercelOidcToken(), policy: cloneSet.policy, fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(15_000) }) }),
+  inspect: (id) => first.sessions.inspect(id),
+  send: (id, text, kind) => first.sessions.send(id, text, kind),
+  log: (m) => console.log(`[clone] ${m}`),
+});
 /** Whether the session has a request_publish call whose result message has not come yet. */
 async function publishOpen(runId) {
   const state = await first.sessions.inspect(runId);

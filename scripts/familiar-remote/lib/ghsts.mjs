@@ -32,6 +32,7 @@ export function stsMinter({ getOidc, fetch = globalThis.fetch, policy = DEFAULT_
       const text = (await res.text().catch(() => '')).slice(0, 300);
       const err = new Error(`gh-sts policy ${policy} refused ${repo} (${res.status})${text.includes('POLICY_DENIED') ? ': POLICY_DENIED' : ''}; not asked again until the driver restarts`);
       // Any refusal counts: a retry loop on a 4xx or 5xx is how an IP gets banned.
+      err.refused = true;
       denied.set(repo, err);
       throw err;
     }
