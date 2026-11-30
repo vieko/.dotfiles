@@ -15,6 +15,21 @@ export const REPORT_SPEC = {
   replay: 'never',
 };
 
+export const REPORT_LIMIT = 6000;
+
+/**
+ * A report over REPORT_LIMIT goes out cut, with a marker the summoner sees, and the familiar is told to send
+ * the rest: a hosted familiar's tool result does not reach the model, so a refusal would lose the report.
+ * @returns {{ body: string, cut?: number }} cut is the full length when the body was cut
+ */
+export function cutReport(raw) {
+  const text = String(raw ?? '');
+  if (text.length <= REPORT_LIMIT) return { body: text };
+  return { body: `${text.slice(0, REPORT_LIMIT)}\n\n[report cut at ${REPORT_LIMIT} of ${text.length} characters]`, cut: text.length };
+}
+
+export const cutNotice = (length) => ` It was cut at ${REPORT_LIMIT} of ${length} characters: call report again with the part after the cut, at most ${REPORT_LIMIT} characters.`;
+
 export const PUBLISH_SPEC = {
   name: 'request_publish',
   label: 'Request publish',

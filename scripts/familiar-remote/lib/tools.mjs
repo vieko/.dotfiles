@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { deterministicChecks, modelReview } from './review.mjs';
 import { BRANCH_PREFIX, branchAllowed, publishSnapshot, readBaseFiles, restorePaths, slackLine, summarize, takeSnapshot, updateChanges, updatePublished } from './publish.mjs';
 
-import { PUBLISH_SPEC, REPORT_SPEC, REPO_DIR } from './toolspec.mjs';
+import { cutNotice, cutReport, PUBLISH_SPEC, REPORT_SPEC, REPO_DIR } from './toolspec.mjs';
 
 export { REPO_DIR };
 
@@ -56,17 +56,17 @@ export function reportTool(deps) {
     ...REPORT_SPEC,
     async execute(input, io) {
       const { familiar } = familiarFor(deps, io);
-      const body = String(input?.body ?? '').slice(0, 6000);
+      const { body, cut } = cutReport(input?.body);
       if (!body.trim()) return 'error: the report is empty';
       if (publishing.has(familiar.name)) return 'error: not sent. Your request_publish call has not returned yet, so this report cannot know its result. Wait for request_publish to return, then call report again with its result.';
       if (familiar.lastPublish?.status === 'pending') return 'error: not sent. Your publish waits for the user\'s approval, so this report cannot know its result. End your turn now; the driver sends you the result as a message, and you report then.';
       if (!familiar.summoner) {
         deps.update(familiar.name, { reported: true, report: body });
-        return 'no summoner to report to; the report is saved with the familiar';
+        return `no summoner to report to; the report is saved with the familiar.${cut ? cutNotice(cut) : ''}`;
       }
       await deps.send(familiar.summoner, `rfam:${familiar.name}`, `Remote familiar ${familiar.name} (${familiar.repo}) reports:\n\n${body}`);
       deps.update(familiar.name, { reported: true, report: body });
-      return `report sent to ${familiar.summoner}`;
+      return `report sent to ${familiar.summoner}${cut ? `.${cutNotice(cut)}` : ''}`;
     },
   };
 }

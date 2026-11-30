@@ -17,7 +17,7 @@ import { instructions } from '../shared/prompt.mjs';
 import { stsMinter } from '../shared/ghsts.mjs';
 import { cloneConfig, cloneRules } from '../shared/clone.mjs';
 import { agentName, VCPUS } from '../shared/model.mjs';
-import { contextHash, PUBLISH_SPEC, REPORT_SPEC } from '../shared/toolspec.mjs';
+import { contextHash, cutNotice, cutReport, PUBLISH_SPEC, REPORT_SPEC } from '../shared/toolspec.mjs';
 
 const BUILD = JSON.parse(readFileSync(new URL('../shared/build.json', import.meta.url), 'utf8'));
 // A model step that fails is restored twice by durable-harness 0.0.2, and the session then fails on its
@@ -65,10 +65,10 @@ async function publishOpen(runId) {
 const reportTool = {
   ...REPORT_SPEC,
   async execute(input, io) {
-    const body = String(input?.body ?? '').slice(0, 6000);
+    const { body, cut } = cutReport(input?.body);
     if (!body.trim()) return 'error: the report is empty';
     if (await publishOpen(io?.ctx?.runId).catch(() => false)) return 'error: not sent. Your request_publish has no result yet, so this report cannot know it. End your turn now; the driver sends you the result as a message, and you report then.';
-    return 'report recorded; the driver relays it to the session that summoned you';
+    return `report recorded; the driver relays it to the session that summoned you.${cut ? cutNotice(cut) : ''}`;
   },
 };
 
