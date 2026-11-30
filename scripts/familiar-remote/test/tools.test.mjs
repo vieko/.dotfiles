@@ -175,6 +175,20 @@ test('report sends to the summoner once and records it', async () => {
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
 });
 
+test('a report over the limit goes out cut with a marker, and the familiar is told to send the rest', async () => {
+  const t = setup();
+  try {
+    const long = `${'a'.repeat(6000)}TAIL`;
+    const out = await reportTool(t.deps).execute({ body: long }, t.io);
+    assert.match(out, /^report sent to s-summoner000\. It was cut at 6000 of 6004 characters: call report again/);
+    assert.doesNotMatch(t.sent[0].body, /TAIL/);
+    assert.match(t.sent[0].body, /\[report cut at 6000 of 6004 characters\]$/);
+    assert.match(t.records.fam.report, /\[report cut at 6000 of 6004 characters\]$/);
+    assert.equal(await reportTool(t.deps).execute({ body: 'a'.repeat(6000) }, t.io), 'report sent to s-summoner000');
+    assert.doesNotMatch(t.sent[1].body, /report cut/);
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
 test('review: deterministic checks and verdicts', async () => {
   assert.deepEqual(deterministicChecks({ files: [{ path: 'src/a.ts', status: 'M', content: Buffer.from('ok') }] }), []);
   assert.deepEqual(deterministicChecks({ files: [] }), ['no changes to publish']);
