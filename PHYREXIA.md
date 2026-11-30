@@ -88,6 +88,10 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   lid; keep local for private repositories (the deployment mints no
   clone token yet) and for drills. Never deploy the hosted driver while
   a hosted familiar is live (`deploy.sh` refuses).
+  A publish needs this Mac's Vercel login, which lives about eight
+  hours: after a night, run `vercel logout && vercel login` before the
+  familiar publishes, or it reports that the login expired and waits
+  for a message to publish again.
   It reports over pi-post and shows in the Sigil overview. Steer it with
   `send_message` to its address (the summoner's message gets the summoner
   stamp), `remote-familiar send <name>`, or the message box on its card

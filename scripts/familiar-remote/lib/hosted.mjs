@@ -122,10 +122,15 @@ const callIdOf = (e) => e?.toolCallId ?? e?.id ?? e?.callId;
  * driver dies between the send and the record; a publish cannot ask the user twice, since a request that
  * was made is taken up by `resumePublish`.
  *
+ * A publish result that is not "wait for the user" (refused, an error) goes to the familiar as a message, which
+ * starts its next turn. `run` then returns true, and no idle is passed on until that turn shows work: the
+ * ended turn's idle comes twice (the agent loop stops, then its drive ends), and the watcher would take either
+ * for the end of the work while the next turn starts.
+ *
  * @param {AsyncIterable<{ value: any, cursor: string }>} entries the hosted session's live events
  * @param {{
  *   get: () => any, update: (patch: object) => void,
- *   run: (tool: 'report' | 'request_publish', input: object, how?: { resumed: boolean }) => Promise<void>,
+ *   run: (tool: 'report' | 'request_publish', input: object, how?: { resumed: boolean }) => Promise<boolean | void>,
  *   inspect: () => Promise<object>, cursor?: string, log?: (m: string) => void,
  * }} io
  */
@@ -134,22 +139,29 @@ export async function* relayHostTools(entries, { get, update, run, inspect, curs
   const mark = (id, patch = {}) => update({ hostedHandled: [...(get()?.hostedHandled ?? []).filter((x) => x !== id).slice(-(HANDLED_KEPT - 1)), id], ...patch });
   const publishHeld = async () => {
     const held = get()?.hostedPublish;
-    if (!held) return false;
+    if (!held) return undefined;
     // `started` goes into the record before the run: a run cut by a driver restart may have asked the user already.
     update({ hostedPublish: { ...held, started: true } });
-    await run('request_publish', held.input, { resumed: Boolean(held.started) }).catch((e) => log(`request_publish ${held.id}: ${e?.stack ?? e}`));
+    const woke = await run('request_publish', held.input, { resumed: Boolean(held.started) }).catch((e) => log(`request_publish ${held.id}: ${e?.stack ?? e}`));
     mark(held.id, { hostedPublish: undefined });
-    return true;
+    return { woke: woke === true };
   };
 
   // A publish call the last driver saw but did not run: if its turn's end was read already, no idle follows.
-  if (get()?.hostedPublish && idleKind(await inspect().catch(() => ({}))).kind === 'turn-end' && await publishHeld()) {
-    yield { value: { type: 'turn' }, cursor };
-    yield { value: { type: 'idle' }, cursor };
+  let waking = false;
+  if (get()?.hostedPublish && idleKind(await inspect().catch(() => ({}))).kind === 'turn-end') {
+    const ran = await publishHeld();
+    waking = Boolean(ran?.woke);
+    if (ran && !ran.woke) {
+      yield { value: { type: 'turn' }, cursor };
+      yield { value: { type: 'idle' }, cursor };
+    }
   }
 
   for await (const entry of entries) {
     const e = entry.value;
+    if (waking && e?.type === 'idle') continue;
+    if (e?.type === 'tool_start' || e?.type === 'text' || e?.type === 'turn') waking = false;
     if (e?.type === 'tool_start' && (toolOf(e) === 'report' || toolOf(e) === 'request_publish')) {
       const id = callIdOf(e) ?? `${toolOf(e)}:${entry.cursor}`;
       const input = e.args ?? e.input ?? {};
@@ -161,7 +173,21 @@ export async function* relayHostTools(entries, { get, update, run, inspect, curs
       }
     }
     // An idle also comes at each drive end mid-turn; the publish waits for the turn's real end.
-    if (e?.type === 'idle' && get()?.hostedPublish && (await settleIdle(inspect, idleWait).catch(() => ({ kind: 'turn-end' }))).kind !== 'mid-turn') await publishHeld();
+    if (e?.type === 'idle' && get()?.hostedPublish && (await settleIdle(inspect, idleWait).catch(() => ({ kind: 'turn-end' }))).kind !== 'mid-turn') {
+      if ((await publishHeld())?.woke) { waking = true; continue; }
+    }
     yield entry;
   }
+}
+
+/**
+ * A hosted familiar can work through the night, and this Mac's Vercel login lives about eight hours. With the
+ * login gone the driver cannot read the VM, so the publish is not tried: the familiar gets this text and reports
+ * it. Its changes stay in the VM.
+ * @param {{ left: number }} login  from vercelLogin()
+ * @returns {string | undefined}  the result for the familiar, or nothing when the login covers a snapshot
+ */
+export function loginBlocksPublish(login, needMinutes = 5) {
+  if (login.left >= needMinutes) return undefined;
+  return 'error: this Mac\'s Vercel login has expired, so the driver cannot read your VM. Nothing was pushed, and your changes are still in the VM. Do not call request_publish again now. Call report and say this: the user runs `vercel logout && vercel login` on the Mac, then sends you a message to publish again.';
 }

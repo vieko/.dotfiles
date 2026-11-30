@@ -24,7 +24,8 @@ import { claim, consume, formatDelivery, routeFor, senderOf, wasSubmitted, watch
 import { abortableSleep, gatedHandler, gatedStream, probeOnline, wakeGate } from './lib/gate.mjs';
 import { settleIdle } from './lib/idle.mjs';
 import { saveFailedWork, salvageNote } from './lib/salvage.mjs';
-import { hostedClient, hostedConfig, relayHostTools } from './lib/hosted.mjs';
+import { hostedClient, hostedConfig, loginBlocksPublish, relayHostTools } from './lib/hosted.mjs';
+import { vercelLogin } from './lib/auth.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-golem-sandbox).
@@ -226,11 +227,13 @@ function hostedSessions(rec) {
     if (tool === 'request_publish' && resumed && now?.lastPublish?.status === 'pending') return;
     let result;
     if (tool === 'request_publish' && now?.lastPublish?.status === 'pending') result = 'error: an earlier request_publish still waits for the user\'s approval; this call was not sent.';
+    else if (tool === 'request_publish' && (result = loginBlocksPublish(await vercelLogin()))) log(`${name}: no publish, the Vercel login has expired`);
     else try { result = String(await hostTools[tool].execute(input, { ctx: { runId: rec.sessionId } })); } catch (e) { result = `error: the driver failed (${e.message})`; }
     familiarLog(name, `[driver] hosted ${tool}: ${result.slice(0, 300)}`);
     // Locally the model reads these as the tool's result; hosted, the call returned at once, so they go as a message.
     if (tool === 'report' && result.startsWith('error:')) await notify(name, `Your report was not sent. ${result}`);
-    if (tool === 'request_publish' && !result.startsWith('sent for the user')) await notify(name, `Result of your request_publish: ${result}`);
+    // A publish runs when its turn has ended, so its result starts the next turn (relayHostTools drops the old idle).
+    if (tool === 'request_publish' && !result.startsWith('sent for the user')) return await notify(name, `Result of your request_publish: ${result}`, { newTurn: true });
   };
   return {
     send: (sessionId, text, kind) => hosted.sessions.send(sessionId, text, kind),
@@ -462,17 +465,18 @@ const deliver = (name) => {
 };
 
 /** The driver's own word to a familiar (a publish result): into the running turn, or a new turn. */
-function notify(name, text) {
+function notify(name, text, { newTurn = false } = {}) {
   return serial(name, async () => {
     const rec = store.get(name);
     const route = routeFor(rec);
-    if (route === 'drop') { familiarLog(name, `[driver] no session for: ${text.slice(0, 200)}`); return; }
-    const kind = route === 'steer' && rec.status !== 'waiting-approval' ? 'steer' : 'prompt';
+    if (route === 'drop') { familiarLog(name, `[driver] no session for: ${text.slice(0, 200)}`); return false; }
+    const kind = route === 'steer' && rec.status !== 'waiting-approval' && !newTurn ? 'steer' : 'prompt';
     await agentOf(rec).send(rec.sessionId, text, kind);
     if (kind === 'prompt') store.update(name, { status: 'running', reported: false, nudged: false });
     familiarLog(name, `[driver] ${kind}: ${text.slice(0, 300)}`);
     heartbeat(store.get(name));
     watch(name);
+    return true;
   });
 }
 const inboxes = new Map();

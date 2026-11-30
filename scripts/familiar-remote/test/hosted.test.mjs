@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hostedClient, relayHostTools } from '../lib/hosted.mjs';
+import { hostedClient, loginBlocksPublish, relayHostTools } from '../lib/hosted.mjs';
 
 const answer = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const client = (fetchFn, io = {}) => hostedClient({ base: 'https://h.example', secret: 's'.repeat(24), bypass: 'b' }, { fetch: fetchFn, sleep: async () => {}, ...io });
@@ -69,14 +69,14 @@ test('hosted: a run that failed without an event is found by the state check', a
   assert.deepEqual(got, [{ value: { type: 'failed', message: 'restarted too many times' }, cursor: 'c5' }]);
 });
 
-async function relay(events, { rec = {}, state = turnEnd, cursor } = {}) {
+async function relay(events, { rec = {}, state = turnEnd, cursor, woke } = {}) {
   const ran = [];
   const record = { ...rec };
   const out = [];
   const entries = (async function* () { for (const [i, value] of events.entries()) yield { value, cursor: `c${i + 1}` }; })();
   for await (const e of relayHostTools(entries, {
     get: () => record, update: (patch) => Object.assign(record, patch), cursor,
-    run: async (tool, input, how) => { ran.push({ tool, input, ...how }); },
+    run: async (tool, input, how) => { ran.push({ tool, input, ...how }); return woke; },
     inspect: async () => (typeof state === 'function' ? state() : state), idleWait: { tries: 1, stepMs: 0 },
   })) out.push(e.value.type);
   return { ran, record, out };
@@ -109,4 +109,28 @@ test('relay: a publish call a stopped driver left behind runs at the start, mark
   assert.deepEqual(r.out, ['turn', 'idle'], 'the watcher gets the idle the last driver already read');
   const waiting = await relay([], { rec: { hostedPublish: { id: 'toolu_4', input: {} } }, state: midTurn });
   assert.equal(waiting.ran.length, 0, 'mid-turn: it waits for the idle');
+});
+
+test('hosted: an expired Vercel login stops a publish before the VM is read, and says what the user does', () => {
+  assert.equal(loginBlocksPublish({ left: 240 }), undefined);
+  assert.equal(loginBlocksPublish({ left: 5 }), undefined);
+  for (const left of [0, 4]) {
+    const result = loginBlocksPublish({ left });
+    assert.match(result, /^error: /, 'the driver sends an error result to the familiar as a message');
+    assert.match(result, /vercel logout && vercel login/);
+    assert.match(result, /Nothing was pushed/);
+  }
+});
+
+test('relay: a publish result that starts the next turn takes the ended turn\'s idle with it', async () => {
+  const call = { type: 'tool_start', name: 'request_publish', toolCallId: 'toolu_5', args: { title: 't', body: 'b' } };
+  // The order seen on the deployment: two idles at the end of the turn, then the next turn's first tool call.
+  const events = [call, { type: 'tool_end' }, { type: 'text', delta: 'waiting' }, { type: 'idle' }, { type: 'idle' }, { type: 'tool_start', name: 'bash', toolCallId: 'toolu_9' }, { type: 'text', delta: 'fixed' }, { type: 'idle' }];
+  const refused = await relay(events, { woke: true });
+  assert.deepEqual(refused.out, ['tool_start', 'tool_end', 'text', 'tool_start', 'text', 'idle'], 'the watcher sees one idle: the end of the turn the result began');
+  assert.equal(refused.ran.length, 1);
+  const pending = await relay([call, { type: 'idle' }]);
+  assert.deepEqual(pending.out, ['tool_start', 'idle'], 'a request that waits for the user: the idle goes on, and the watcher marks it waiting');
+  const left = { hostedPublish: { id: 'toolu_6', input: {} } };
+  assert.deepEqual((await relay([{ type: 'idle' }, { type: 'text', delta: 'x' }, { type: 'idle' }], { rec: left, woke: true })).out, ['text', 'idle'], 'the same for a call a stopped driver left behind');
 });
