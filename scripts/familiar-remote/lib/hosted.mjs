@@ -8,6 +8,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { idleKind, settleIdle } from './idle.mjs';
 
+/**
+ * Why a private hosted familiar cannot start, or nothing. gh-sts blocks a source address after repeated
+ * refusals with no decay, so after one refusal nothing is asked again until the user removes the record.
+ * @param {string} repo
+ * @param {{ clone?: { repos?: string[] } }} deployment `/api/info`
+ * @param {{ at?: string, repo?: string, error?: string } | undefined} refusal the record of an earlier refusal
+ * @param {string} [path] where that record is
+ */
+export function privateBlocksHosted(repo, deployment, refusal, path = 'the record') {
+  const repos = deployment?.clone?.repos ?? [];
+  if (!repos.some((r) => r.toLowerCase() === String(repo).toLowerCase())) return `${repo} is private, and the deployment clones private repositories of: ${repos.join(', ') || 'none'}; use the local driver`;
+  if (refusal) return `gh-sts refused the deployment's clone credential for ${refusal.repo ?? 'a repository'} at ${refusal.at ?? 'an unknown time'} (${String(refusal.error ?? '').slice(0, 200)}). Nothing is asked again until the cause is fixed and ${path} is removed; use the local driver`;
+}
+
 /** `hosted.json` in the state directory: `{ base, secret, bypass? }`, written by familiar-hosted/deploy.sh. */
 export function hostedConfig(root) {
   const path = join(root, 'hosted.json');
@@ -48,7 +62,7 @@ export function hostedClient(config, { fetch: fetchFn = globalThis.fetch, ready 
     misses = 0;
     notBefore = 0;
     if (res.ok) return data;
-    throw Object.assign(new Error(`hosted driver ${method} ${path.split('?')[0]}: ${data?.error ?? res.status}`), { status: res.status, name: data?.name ?? 'Error', transport: res.status >= 502 });
+    throw Object.assign(new Error(`hosted driver ${method} ${path.split('?')[0]}: ${data?.error ?? res.status}`), { status: res.status, name: data?.name ?? 'Error', transport: res.status >= 502, ...(data?.refused ? { refused: true } : {}) });
   }
 
   const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null)).toString();
@@ -96,10 +110,14 @@ export function hostedClient(config, { fetch: fetchFn = globalThis.fetch, ready 
 
   return {
     sessions,
-    /** `{ contextHash, agents, deployment }` */
+    /** `{ contextHash, agents, deployment, clone? }`; `clone.repos` are the private repositories it can clone. */
     info: () => call('GET', '/api/info'),
-    /** @returns {Promise<{ sessionId: string, contextHash: string }>} */
-    start: ({ agent, name, repo, prompt }) => call('POST', '/api/start', { agent, name, repo, prompt }),
+    /**
+     * For a private repository the deployment mints its clone credential once first; a gh-sts refusal
+     * throws with `refused` set.
+     * @returns {Promise<{ sessionId: string, contextHash: string }>}
+     */
+    start: ({ agent, name, repo, prompt, isPrivate }) => call('POST', '/api/start', { agent, name, repo, prompt, ...(isPrivate ? { private: true } : {}) }),
     /** Close the session and delete its VM and Drive. */
     clean: (sessionId) => call('DELETE', `/api/state?${q({ id: sessionId })}`, undefined, 120_000),
   };

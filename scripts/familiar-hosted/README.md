@@ -61,8 +61,18 @@ and, if approved, opens a real PR.
   `prompt.mjs`). `/api/info` returns the same fingerprint as the local driver when they match.
 - **Models and VM sizes are fixed at deploy time**: `HOSTED_FAMILIAR_MODELS=haiku,fable` (default) when
   `sync-shared.mjs` runs. A model that is not there is refused at `start`.
-- **Public repositories only.** A private clone needs a token in a network rule, and the deployment mints
-  none: its OIDC subject ends in `environment:production`, and the gh-sts policy is for development.
-  Never call gh-sts from here before a policy for that subject exists: a refusal bans the address.
+- **Private repositories are off until two variables are set** in production:
+  `HOSTED_FAMILIAR_GH_STS_POLICY` (the gh-sts policy id) and `HOSTED_FAMILIAR_GH_STS_REPOS` (for example
+  `vercel/gtm`; `vercel/*` only). Without both, the deployment never calls gh-sts and the Mac's driver
+  refuses a private hosted start. With them, `start` mints a read token for that one repository once (a
+  refusal fails the start), and every attach mints again for the VM's network rule (`shared/clone.mjs`).
+  The token is not stored and never enters the VM.
+- **Set them only after the policy matches this deployment.** Compare `/api/info?claims=1` (`owner_id`,
+  `project_id`, `environment`) with the policy's `match` in vercel/infra first. gh-sts blocks a source
+  address with no decay after 30 policy refusals or 3 failed authentications, and a Function's address is
+  shared. So one refusal is the last question: at `start`, the Mac's driver writes
+  `hosted-sts-refused.json` in its state directory and starts no private hosted familiar until the user
+  removes it; in a running session, the refusal is written into the session as a message and that
+  session is not minted for again.
 - `package.json` pins the `@workflow/*` packages to the versions durable-harness 0.0.2 was built against.
   With newer ones (world-local 5.6.0) a session fails at its first step.

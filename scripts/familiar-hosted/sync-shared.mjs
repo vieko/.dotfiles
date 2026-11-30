@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FILES = ['prompt.mjs', 'network.mjs', 'toolspec.mjs', 'publish.mjs', 'model.mjs'];
+const FILES = ['prompt.mjs', 'network.mjs', 'toolspec.mjs', 'publish.mjs', 'model.mjs', 'ghsts.mjs', 'clone.mjs'];
 mkdirSync(join(here, 'shared'), { recursive: true });
 for (const f of FILES) cpSync(join(here, '..', 'familiar-remote', 'lib', f), join(here, 'shared', f));
 

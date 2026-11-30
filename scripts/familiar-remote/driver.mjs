@@ -24,7 +24,7 @@ import { claim, consume, formatDelivery, routeFor, senderOf, wasSubmitted, watch
 import { abortableSleep, gatedHandler, gatedStream, probeOnline, wakeGate } from './lib/gate.mjs';
 import { settleIdle } from './lib/idle.mjs';
 import { saveFailedWork, salvageNote } from './lib/salvage.mjs';
-import { hostedClient, hostedConfig, loginBlocksPublish, relayHostTools } from './lib/hosted.mjs';
+import { hostedClient, hostedConfig, loginBlocksPublish, privateBlocksHosted, relayHostTools } from './lib/hosted.mjs';
 import { vercelLogin } from './lib/auth.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -208,6 +208,9 @@ try {
   if (conf) hosted = hostedClient(conf, { ready: () => gate.ready(), log });
   if (conf) log(`hosted driver: ${conf.base}`);
 } catch (e) { log(`hosted driver: ${e.message}`); }
+// A gh-sts refusal of the deployment's clone credential, kept until the user removes the file.
+const HOSTED_REFUSAL = join(P.root, 'hosted-sts-refused.json');
+const hostedRefusal = () => { try { return JSON.parse(readFileSync(HOSTED_REFUSAL, 'utf8')); } catch { return undefined; } };
 // The deployment's fingerprint, read again every few minutes: a hosted familiar made by an older deployment
 // must not be woken (the same rule as CONTEXT_HASH for a local one).
 let hostedContext;
@@ -524,25 +527,27 @@ async function startFamiliar(req) {
     log(`refused ${name}: no access to ${req.repo}`);
     return;
   }
+  const isHosted = req.host === 'hosted';
   // Mint the clone token now: a gh-sts refusal fails the start here, not the first command in the VM.
-  if (isPrivate && usesSts(repo)) {
+  // (A hosted familiar's token is the deployment's; it mints one when it starts the session.)
+  if (isPrivate && usesSts(repo) && !isHosted) {
     try { await sts.token(repo); } catch (e) {
       store.put({ name, repo, status: 'failed', error: String(e?.message ?? e).slice(0, 400), startedAt: Date.now() });
       log(`refused ${name}: ${e.message}`);
       return;
     }
   }
-  const cloneWith = isPrivate ? (usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
-  // A hosted familiar: its agent must exist in the deployment (they are made at deploy time), and its
-  // repository must be public (the deployment mints no clone token yet).
-  const isHosted = req.host === 'hosted';
+  const cloneWith = isPrivate ? (isHosted ? 'gh-sts-hosted' : usesSts(repo) ? 'gh-sts' : 'gh-login') : undefined;
+  // A hosted familiar: its agent must exist in the deployment (they are made at deploy time), and a
+  // private repository must be one the deployment can clone, with no gh-sts refusal on record.
   let deployment;
   if (isHosted) {
     try {
       if (!hosted) throw new Error('this driver has no hosted.json (see scripts/familiar-hosted/README.md)');
-      if (isPrivate) throw new Error(`${repo} is private, and a hosted familiar takes public repositories only`);
       deployment = await hosted.info();
       hostedContext = { hash: deployment.contextHash, at: Date.now() };
+      const blocked = isPrivate && privateBlocksHosted(repo, deployment, hostedRefusal(), HOSTED_REFUSAL);
+      if (blocked) throw new Error(blocked);
       if (!deployment.agents?.includes(agentId)) throw new Error(`the deployment has no agent for ${model.spec} with ${vcpus} vCPU; it has: ${(deployment.agents ?? []).join(', ')}`);
     } catch (e) {
       store.put({ name, repo, status: 'failed', error: `hosted: ${String(e?.message ?? e).slice(0, 400)}`, startedAt: Date.now() });
@@ -556,7 +561,13 @@ async function startFamiliar(req) {
     const prompt = firstPrompt({ name, repo, isPrivate, branch: req.branch, brief: req.brief, agentsMd, repoDir: REPO_DIR });
     // Hosted: the deployment starts the session and takes the first message in one call.
     const sessions = isHosted ? undefined : agentFor({ name: agentId, spec: model.spec, vcpus }).sessions;
-    const { sessionId } = isHosted ? await hosted.start({ agent: agentId, name, repo, prompt }) : await sessions.start({ config: { familiar: name, repo } });
+    const { sessionId } = isHosted
+      ? await hosted.start({ agent: agentId, name, repo, prompt, isPrivate }).catch((e) => {
+        // One refusal is the last question: the record stops every later private hosted start (lib/hosted.mjs).
+        if (e?.refused) { writeFileSync(HOSTED_REFUSAL, `${JSON.stringify({ at: new Date().toISOString(), repo, error: String(e.message).slice(0, 400) })}\n`); log(`gh-sts refused the deployment for ${repo}; recorded in ${HOSTED_REFUSAL}`); }
+        throw e;
+      })
+      : await sessions.start({ config: { familiar: name, repo } });
     const address = addressOf(sessionId);
     bySession.set(sessionId, name);
     const rec = store.update(name, { sessionId, address, sandbox: sandboxName(sessionId), status: 'running' });
