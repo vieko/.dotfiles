@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 
 process.env.HOSTED_FAMILIAR_SECRET ??= 'local-local-local-local-local';
-const routes = { '/api/start': await import('./api/start.mjs'), '/api/state': await import('./api/state.mjs'), '/api/whoami': await import('./api/whoami.mjs') };
+const routes = Object.fromEntries(await Promise.all(['start', 'send', 'state', 'events', 'info'].map(async (r) => [`/api/${r}`, await import(`./api/${r}.mjs`)])));
 const port = Number(process.env.PORT || 18945);
 
 createServer(async (req, res) => {

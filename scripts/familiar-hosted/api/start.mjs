@@ -1,14 +1,14 @@
-// POST { name, repo, brief }: start one familiar. The drive is the queue's, never this request's.
-import { agent, REPO_DIR } from '../lib/agent.mjs';
-import { json, refuse } from '../lib/http.mjs';
-import { firstPrompt } from '../shared/prompt.mjs';
+// POST { agent, name, repo, prompt }: start one familiar on the named agent with its first message. The
+// Mac's driver writes the prompt (it reads the repository's AGENTS.md). The drive is the queue's.
+import { agents, CONTEXT_HASH, sessionsOf } from '../lib/agent.mjs';
+import { json, route } from '../lib/http.mjs';
 
-export async function POST(request) {
-  const no = refuse(request);
-  if (no) return no;
-  const { name, repo, brief } = await request.json().catch(() => ({}));
-  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(name ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !String(brief ?? '').trim()) return json({ error: 'need name, repo (owner/name) and brief' }, 400);
-  const { sessionId } = await agent.sessions.start({ config: { familiar: name, repo } });
-  await agent.sessions.send(sessionId, firstPrompt({ name, repo, brief: String(brief).slice(0, 20_000), repoDir: REPO_DIR }));
-  return json({ sessionId, deployment: process.env.VERCEL_DEPLOYMENT_ID ?? 'local' });
-}
+export const POST = route(async (request) => {
+  const { agent, name, repo, prompt } = await request.json().catch(() => ({}));
+  const sessions = sessionsOf(agent);
+  if (!sessions) return json({ error: `no agent ${agent}; this deployment has: ${[...agents.keys()].join(', ')}` }, 400);
+  if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(name ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !String(prompt ?? '').trim()) return json({ error: 'need name, repo (owner/name) and prompt' }, 400);
+  const { sessionId } = await sessions.start({ config: { familiar: name, repo } });
+  await sessions.send(sessionId, String(prompt).slice(0, 120_000));
+  return json({ sessionId, agent, contextHash: CONTEXT_HASH });
+});
