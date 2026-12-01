@@ -38,7 +38,8 @@
 #   -A         approval inbox: gated tool calls (deploys, force-push, and
 #              with this flag plain pushes and PR creates and merges) wait for
 #              the user's answer in the Sigil overview, a macOS alert, or the
-#              `approvals` CLI instead of being blocked, so the familiar can
+#              `approvals` CLI instead of being blocked (or, in a window, of
+#              a 60 s dialog nobody watches), so the familiar can
 #              push and open its PR itself. Sets PI_APPROVAL_INBOX=1; read
 #              destructive-guard/approvals.mjs.
 #   -R         no report-back: summon without injecting the report-back

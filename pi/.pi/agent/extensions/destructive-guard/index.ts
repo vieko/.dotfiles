@@ -12,7 +12,8 @@
  *            (print mode, RPC), so an unattended familiar never hangs on it
  *
  * Approval inbox (approvals.mjs): with PI_APPROVAL_INBOX=1 (`summon-familiar.sh
- * -A`) a session without a UI holds a `confirm` call instead of blocking it,
+ * -A`) a session holds a `confirm` call instead of blocking it or asking in
+ * its own window (a window familiar's dialog expires unseen),
  * writes a request the Sigil overview and the `approvals` CLI show, opens a
  * macOS alert, and runs the call only after the user approves it. It waits
  * PI_APPROVAL_WAIT_MS (default 30 min). The flag also makes plain pushes and
@@ -24,7 +25,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_WAIT_MS, request, waitFor } from "./approvals.mjs";
+import { askVia, DEFAULT_WAIT_MS, request, waitFor } from "./approvals.mjs";
 import { checkToolCall } from "./match.mjs";
 
 const CONFIRM_MS = 60_000;
@@ -70,8 +71,9 @@ export default function (pi: ExtensionAPI) {
 
 		if (hit.tier === "never") return tell("This command is never run by an agent here; the user runs it by hand.");
 
-		if (!ctx.hasUI) {
-			if (!inbox) return tell("It needs the user's yes, and this session has no UI to ask.");
+		const via = askVia({ hasUI: ctx.hasUI, inbox });
+		if (via === "block") return tell("It needs the user's yes, and this session has no UI to ask.");
+		if (via === "inbox") {
 			const head = headOf(ctx.cwd, input);
 			const req = request({
 				tool: event.toolName,

@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { decide, hashCall, list, read, request, waitFor } from "./approvals.mjs";
+import { askVia, decide, hashCall, list, read, request, waitFor } from "./approvals.mjs";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "approvals-"));
 const call = { tool: "bash", input: { command: "git push origin main" }, rule: "inbox-write", reason: "git push publishes commits" };
@@ -61,4 +61,11 @@ test("waitFor stops on abort and on expiry", async () => {
 	assert.equal(await waitFor(req.id, req.hash, { dir, pollMs: 10, signal: ac.signal }), "aborted");
 	const short = request({ ...call, dir, waitMs: 20 });
 	assert.equal(await waitFor(short.id, short.hash, { dir, pollMs: 10 }), "expired");
+});
+
+test("the inbox flag asks in the inbox, also in a session with a UI", () => {
+	assert.equal(askVia({ hasUI: true, inbox: true }), "inbox");
+	assert.equal(askVia({ hasUI: false, inbox: true }), "inbox");
+	assert.equal(askVia({ hasUI: true, inbox: false }), "dialog");
+	assert.equal(askVia({ hasUI: false, inbox: false }), "block");
 });
