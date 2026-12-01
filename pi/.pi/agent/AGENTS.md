@@ -55,7 +55,9 @@ Personal multi-agent naming, per host -- **not a team convention**. A
 **Summoner** (the directing session, Pi or Claude Code) scopes work and
 delegates to **Familiars** (steerable same-runtime workers -- panes or
 in-band dispatches) and **Golems** (unsteerable gate-bound constructs,
-e.g. Anvil runs). Every construct's diff passes one review pipeline.
+e.g. Anvil runs). A **Warden** (a cheap-model session) can watch a
+batch of remote familiars for the Summoner and pass it digests.
+Every construct's diff passes one review pipeline.
 Use this vocabulary when coordinating multi-session work.
 
 Source of truth is per machine -- check `hostname` and read the matching
