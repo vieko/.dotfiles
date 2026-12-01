@@ -17,7 +17,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export const DEFAULT_WAIT_MS = 30 * 60_000;
 
@@ -34,6 +34,42 @@ export function askVia({ hasUI, inbox }) {
 }
 const KEEP_MS = 7 * 24 * 3_600_000;
 const ID = /^[a-z0-9]{12}$/;
+
+/** A literal path word: `~` expands, quotes go; a `$`, backtick or glob makes it unknown. */
+function pathWord(word, cwd) {
+	const quoted = /^'(.*)'$/.exec(word) ?? /^"(.*)"$/.exec(word);
+	const w = quoted ? quoted[1] : word;
+	if (!w || w === "-" || (!quoted && /[$`*?\\]/.test(w)) || (word.startsWith('"') && /[$`\\]/.test(w))) return undefined;
+	const home = w === "~" || w.startsWith("~/") ? join(homedir(), w.slice(1)) : w;
+	return isAbsolute(home) ? home : resolve(cwd, home);
+}
+
+/**
+ * The folder a `git push` in a shell command runs in, so the approval pins the
+ * commit of that folder and not of the session's start folder:
+ * `cd /tmp/wt && git push` and `git -C /tmp/wt push`. undefined when a `cd`
+ * or `-C` before the push has a path that cannot be read (a variable).
+ * @param {string} command
+ * @param {string} cwd
+ * @returns {string | undefined}
+ */
+export function pushDir(command, cwd) {
+	let dir = cwd;
+	for (const raw of command.split(/&&|\|\||[;\n|]/)) {
+		const seg = raw.trim().replace(/^\(+/, "").trim();
+		if (/^(?:cd|pushd)\b/.test(seg)) {
+			// One path word, bare or quoted; anything else (no path, `cd -`) is unknown.
+			const cd = /^(?:cd|pushd)(?:[ \t]+--)?[ \t]+("[^"$`]*"|'[^']*'|[^\s"'()]+)[ \t]*\)*$/.exec(seg);
+			dir = cd && dir ? pathWord(cd[1], dir) : undefined;
+			continue;
+		}
+		const git = /^git\b(.*?)\bpush\b/.exec(seg);
+		if (!git) continue;
+		const at = /(?:^|[ \t])-C[ \t]+(\S+)/.exec(git[1]);
+		return at ? dir && pathWord(at[1], dir) : dir;
+	}
+	return dir;
+}
 
 export function approvalsDir() {
 	return process.env.PI_APPROVALS_DIR || join(homedir(), ".local", "state", "approvals");

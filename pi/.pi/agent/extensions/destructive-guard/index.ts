@@ -25,7 +25,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { askVia, DEFAULT_WAIT_MS, request, waitFor } from "./approvals.mjs";
+import { askVia, DEFAULT_WAIT_MS, pushDir, request, waitFor } from "./approvals.mjs";
 import { checkToolCall } from "./match.mjs";
 
 const CONFIRM_MS = 60_000;
@@ -44,11 +44,18 @@ function alert(id: string) {
 	} catch {}
 }
 
-/** The commit a push would publish, so the approval applies to that commit only. */
+/**
+ * The commit a push would publish, so the approval applies to that commit only.
+ * It is read in the folder the push runs in (`cd <dir> && git push`); an
+ * unknown folder gives no commit, and the approval is then not pinned.
+ */
 function headOf(cwd: string, input: Record<string, unknown>): string | undefined {
-	if (!/\bgit\b[^\n;&|]*\bpush\b/.test(String(input.command ?? ""))) return undefined;
+	const command = String(input.command ?? "");
+	if (!/\bgit\b[^\n;&|]*\bpush\b/.test(command)) return undefined;
+	const dir = pushDir(command, cwd);
+	if (!dir) return undefined;
 	try {
-		return execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 5000 }).trim() || undefined;
+		return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 5000 }).trim() || undefined;
 	} catch {
 		return undefined;
 	}

@@ -1,10 +1,10 @@
 // Run: node --test ~/.dotfiles/pi/.pi/agent/extensions/destructive-guard/*.test.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { askVia, decide, hashCall, list, read, request, waitFor } from "./approvals.mjs";
+import { askVia, decide, pushDir, hashCall, list, read, request, waitFor } from "./approvals.mjs";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "approvals-"));
 const call = { tool: "bash", input: { command: "git push origin main" }, rule: "inbox-write", reason: "git push publishes commits" };
@@ -68,4 +68,20 @@ test("the inbox flag asks in the inbox, also in a session with a UI", () => {
 	assert.equal(askVia({ hasUI: false, inbox: true }), "inbox");
 	assert.equal(askVia({ hasUI: true, inbox: false }), "dialog");
 	assert.equal(askVia({ hasUI: false, inbox: false }), "block");
+});
+
+test("a push is pinned to the folder it runs in", () => {
+	assert.equal(pushDir("git push", "/s"), "/s");
+	assert.equal(pushDir("cd /tmp/wt && npm run check; git push 2>&1 | tail -3", "/s"), "/tmp/wt");
+	assert.equal(pushDir("cd wt && git push", "/s"), "/s/wt");
+	assert.equal(pushDir("cd ~/dev/x && git push", "/s"), join(homedir(), "dev/x"));
+	assert.equal(pushDir("(cd '/tmp/a b' && git push)", "/s"), "/tmp/a b");
+	assert.equal(pushDir("cd && git push", "/s"), undefined);
+	assert.equal(pushDir("cd - && git push", "/s"), undefined);
+	assert.equal(pushDir("cd /tmp/a b && git push", "/s"), undefined);
+	assert.equal(pushDir("cd \"/tmp/q\" && git push", "/s"), "/tmp/q");
+	assert.equal(pushDir("git -C /tmp/wt push origin x", "/s"), "/tmp/wt");
+	assert.equal(pushDir("cd /a && git -C b push", "/s"), "/a/b");
+	assert.equal(pushDir("cd $WT && git push", "/s"), undefined);
+	assert.equal(pushDir("git push; cd /tmp/later", "/s"), "/s");
 });
