@@ -20,6 +20,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const DEFAULT_WAIT_MS = 30 * 60_000;
+
+/**
+ * Where a `confirm` call asks: the inbox whenever PI_APPROVAL_INBOX=1 is set,
+ * also in a session with a UI. A window familiar summoned with `-A` is not
+ * watched, so its 60 s dialog expired unseen (Warden pushes, pi-redact#30).
+ * @param {{ hasUI: boolean, inbox: boolean }} o
+ * @returns {"inbox" | "dialog" | "block"}
+ */
+export function askVia({ hasUI, inbox }) {
+	if (inbox) return "inbox";
+	return hasUI ? "dialog" : "block";
+}
 const KEEP_MS = 7 * 24 * 3_600_000;
 const ID = /^[a-z0-9]{12}$/;
 
