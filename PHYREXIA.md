@@ -117,6 +117,19 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   `remote-familiar image build` makes it again after a durable-harness
   upgrade; until then the driver uses the plain base (`image status`).
   Code: `scripts/familiar-remote/`.
+- **Warden** (since 2026-12-01, #57): a cheap-model Pi session that
+  watches one Summoner's remote familiars for it. The familiars report to
+  the Warden; the Warden checks each report against the PR and its checks
+  and sends the Summoner a digest of 5 lines or fewer, then one summary
+  table from live state. It never talks to the user. It does not merge,
+  comment or approve. Its one allowed push: merge main into a familiar's
+  branch when GitHub shows the PR DIRTY and the conflict is both sides
+  adding lines, run the full check, plain push. Because the familiars
+  report to it, they also give it the summoner stamp, so its brief forbids
+  steering them without the Summoner's words. Brief template:
+  `scripts/familiar-remote/warden-brief.md`. Trials on vieko/pi-redact#20:
+  reports to the Summoner, Summoner $1.40 + Warden $0.26 (trial 1, 4 PRs);
+  reports to the Warden, $0.71 + $0.33 (trial 2, 3 PRs). Use it for a batch of two or more remote familiars.
 - **Scout**: a read-only child from the `scout` tool (haiku, read-only
   tools, up to 8 tasks). It writes nothing, so it is not a construct. Its
   report is an unreviewed claim: open the cited lines before an edit or a
@@ -180,6 +193,8 @@ why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
   - A spec whose gate cannot see the quality that matters (UI feel,
     prose, an API shape): `-m fable`, with `-r` naming the reason.
 - **Legion**: `sol` members, the golem rule.
+- **Warden**: `claude-sonnet-5.5:medium` (`-m sonnet`). Both trials kept
+  up on it; haiku is untried.
 - **Astra** (`gpt-6.2-astra`): only for work that starts fresh and ends in
   one sitting (review familiars, one-shot assessments, cross-family second
   reads). Its prompt cache misses often after idle gaps; never use it as
@@ -210,6 +225,10 @@ summon:
   binds the gateway provider, verifies startup, injects the report-back
   address and `PI_POST_PARENT`. `-P` is a one-shot `pi -p` dispatch with a
   log in `~/scratch/logs/`.
+- A Warden: `summon-familiar.sh -m sonnet -A -W warden-<topic> <brief>`,
+  then `PI_SESSION_ADDRESS=<warden s-address> remote-familiar start ...`
+  for each familiar, so their reports go to the Warden. `-A` sends its
+  conflict push to the approval inbox.
 - `summon-golem.sh [-m vessel] <name> <spec> [anvil args...]`: a named
   window, `--json` results, `-v --reasoning`, and a pi-post completion
   ping on every exit path (silence means still running).
