@@ -160,11 +160,12 @@ rex_place_of_pid() {
         for _, l in ipairs(w.layers or {}) do
           for _, b in ipairs(l.blocks or {}) do
             local pr = rex.block.call("com.superlogical.terminal", "process", { block_id = b.block_id })
-            if pr and pr.child and chain[pr.child.pid] then return b.block_id end
+            if pr and pr.child and chain[pr.child.pid] then return b.block_id .. " " .. (w.window_id or "") end
           end
         end
       end' 2>/dev/null) || continue
     out=${out//\"/}
+    # Prints the session, the block and the block's window (the tab the app shows).
     [[ "$out" == block:* ]] && { echo "$sess $out"; return 0; }
   done
   return 1
@@ -172,13 +173,15 @@ rex_place_of_pid() {
 
 # Shows a Rex session in the app. The app takes this only with Remote
 # Control on (Settings, Rex Server); without it the app still comes to the
-# front and the caller says where to look.
+# front and the caller says where to look. With a window, the app shows that
+# tab: the app keeps its own selected tab per session, so without it a
+# session already open stays on whatever tab it had (2026-12-02).
 rex_show() {
-  local sess=$1 client
+  local sess=$1 window=${2:-} client
   client=$(rex client ls --json 2>/dev/null \
     | "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const c=JSON.parse(d).clients.find(c=>c.info?.kind==="app");if(c)console.log(c.client_id)})' 2>/dev/null) || true
   /usr/bin/open -b "$REX_APP_ID" || true
-  [[ -n "$client" ]] && rex -C "$client" "do" session.select session_id="$sess" >/dev/null 2>&1
+  [[ -n "$client" ]] && rex -C "$client" "do" session.select session_id="$sess" ${window:+window_id="$window"} >/dev/null 2>&1
 }
 
 # Opens pi in a new Rex session labelled for the reminder, and waits until pi
@@ -367,7 +370,7 @@ open_for() {
 # session with the brief when there is nothing to resume. Exit 0 only when
 # pi is running; otherwise prints the reason and a manual command.
 resume_session() {
-  local addr=$1 slug=${2:-} sid cwd name pid client cpid tsess pane file wname brief rsess rblock
+  local addr=$1 slug=${2:-} sid cwd name pid client cpid tsess pane file wname brief rsess rblock rwindow
   if [[ -f "$REGISTRY/$addr.json" ]]; then
     sid=$(reg_field "$addr" sessionId) cwd=$(reg_field "$addr" cwd)
     name=$(reg_field "$addr" name || echo "$addr") pid=$(reg_live_pid "$addr" || true)
@@ -378,9 +381,9 @@ resume_session() {
   fi
   wname=${slug:-$name}
   read -r _ client cpid tsess < <("$TMUX_BIN" list-clients -F '#{client_activity} #{client_name} #{client_pid} #{session_name}' 2>/dev/null | sort -rn | head -1) || true
-  if [[ -n "$pid" ]] && [[ -z "$(pane_for_pid "$pid")" ]] && read -r rsess rblock < <(rex_place_of_pid "$pid") && rex_up; then
+  if [[ -n "$pid" ]] && [[ -z "$(pane_for_pid "$pid")" ]] && read -r rsess rblock rwindow < <(rex_place_of_pid "$pid") && rex_up; then
     rex focus -s "$rsess" "$rblock" >/dev/null 2>&1 || true
-    if rex_show "$rsess"; then echo "focused live session $name in Rex"
+    if rex_show "$rsess" "$rwindow"; then echo "focused live session $name in Rex"
     else echo "Rex is in front; live session $name is in Rex session $(rex ls 2>/dev/null | awk -v id="${rsess: -6}" '$NF==id {print $1}') (turn on Remote Control to have it shown)"; fi
     return 0
   elif [[ -n "$pid" ]]; then
