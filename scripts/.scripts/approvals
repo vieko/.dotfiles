@@ -12,6 +12,10 @@
 //   approvals deny <id>               block it
 //   approvals prompt <id>             the macOS alert (the guard starts it)
 //
+// The alert opens again, with a beep, 5 minutes before the request expires
+// (APPROVAL_REMIND_MS), so a buried first alert gets a second chance. Round 5
+// lost two requests to a 30-minute expiry with nobody at the Mac.
+//
 // Agents never answer requests: the guard's approval-self rule blocks
 // `approvals approve|deny` from a tool call. Library: destructive-guard/approvals.mjs.
 
@@ -36,6 +40,32 @@ function die(msg, code = 1) {
 function age(ms) {
 	const m = Math.round(ms / 60_000);
 	return m < 60 ? `${m}m` : `${Math.round(m / 60)}h`;
+}
+
+/**
+ * One macOS alert. Text goes through the environment, not argv: SentinelOne
+ * kills a process with a long argv element, and env avoids AppleScript quoting.
+ */
+function showAlert(title, msg, giveUpSec, beep) {
+	const osa = `${beep ? "beep\n" : ""}set r to display alert (system attribute "APPROVAL_TITLE") message (system attribute "APPROVAL_MSG") buttons {"Deny", "Approve"} default button "Deny" cancel button "Deny" giving up after ${giveUpSec}
+if gave up of r then return "gave-up"
+return button returned of r`;
+	const child = spawn("/usr/bin/osascript", ["-"], {
+		env: { ...process.env, APPROVAL_TITLE: title, APPROVAL_MSG: msg },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (d) => (stdout += d));
+	child.stderr.on("data", (d) => (stderr += d));
+	child.stdin.end(osa);
+	const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, stdout, stderr })));
+	return { child, done };
+}
+
+/** When the second alert opens: `remindMs` before expiry, only for a request that lives more than twice that. */
+function remindAt(req, remindMs) {
+	return req.expires - req.created > 2 * remindMs ? req.expires - remindMs : Infinity;
 }
 
 function needId() {
@@ -83,34 +113,38 @@ switch (cmd) {
 	case "prompt": {
 		const r = read(needId());
 		if (!r || effectiveStatus(r) !== "pending") break;
-		// Text goes through the environment, not argv: SentinelOne kills a process
-		// with a long argv element, and env avoids AppleScript quoting.
 		const cmdText = r.command.length > 300 ? `${r.command.slice(0, 300)}…` : r.command;
 		const msg = `${r.reason}.\n\n${cmdText}${r.cwd ? `\n\nin ${r.cwd}` : ""}\n\nRequest ${r.id}. Deny is the default.`;
-		const giveUp = Math.max(1, Math.round((r.expires - Date.now()) / 1000));
-		const osa = `set r to display alert (system attribute "APPROVAL_TITLE") message (system attribute "APPROVAL_MSG") buttons {"Deny", "Approve"} default button "Deny" cancel button "Deny" giving up after ${giveUp}
-if gave up of r then return "gave-up"
-return button returned of r`;
-		// The alert follows the request: when the user answers it elsewhere (the Sigil
-		// overview, the CLI) or it expires, the alert closes instead of waiting for a click.
-		const child = spawn("/usr/bin/osascript", ["-"], {
-			env: { ...process.env, APPROVAL_TITLE: `Approve ${r.rule}?`, APPROVAL_MSG: msg },
-			stdio: ["pipe", "pipe", "pipe"],
-		});
-		let stdout = "";
-		let stderr = "";
-		child.stdout.on("data", (d) => (stdout += d));
-		child.stderr.on("data", (d) => (stderr += d));
-		child.stdin.end(osa);
-		const watch = setInterval(() => {
-			const now = read(r.id);
-			if (!now || effectiveStatus(now) !== "pending") child.kill();
-		}, 1000);
-		const code = await new Promise((resolve) => child.on("close", (c) => resolve(c)));
-		clearInterval(watch);
-		const button = stdout.trim();
-		if (button === "Approve") decide(r.id, "approved", "alert");
-		else if (code === 1 && /-128/.test(stderr)) decide(r.id, "denied", "alert");
+		const remindMs = Number(process.env.APPROVAL_REMIND_MS) || 5 * 60_000;
+		const second = remindAt(r, remindMs);
+		let reminded = Date.now() >= second;
+		for (;;) {
+			const left = r.expires - Date.now();
+			const title = reminded ? `Expires in ${Math.max(1, Math.round(left / 60_000))} min: approve ${r.rule}?` : `Approve ${r.rule}?`;
+			const { child, done } = showAlert(title, msg, Math.max(1, Math.round(left / 1000)), reminded && second !== Infinity);
+			// The alert follows the request: when the user answers it elsewhere (the Sigil
+			// overview, the CLI) or it expires, the alert closes instead of waiting for a click.
+			let swap = false;
+			const watch = setInterval(() => {
+				const now = read(r.id);
+				if (!now || effectiveStatus(now) !== "pending") child.kill();
+				else if (!reminded && Date.now() >= second) {
+					swap = true;
+					child.kill();
+				}
+			}, 1000);
+			const { code, stdout, stderr } = await done;
+			clearInterval(watch);
+			// A kill ends osascript on a signal (code null), so it never reads as a Deny click.
+			if (swap) {
+				reminded = true;
+				continue;
+			}
+			const button = stdout.trim();
+			if (button === "Approve") decide(r.id, "approved", "alert");
+			else if (code === 1 && /-128/.test(stderr)) decide(r.id, "denied", "alert");
+			break;
+		}
 		break;
 	}
 	default:
