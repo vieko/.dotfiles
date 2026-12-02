@@ -380,11 +380,12 @@ to the sandbox.
 
 One-time local setup: run `vercel login`, then run
 `cd ~/.dotfiles/scripts/sandbox && vercel link` and link this directory to the
-`vieko-golem-sandbox` project in the `vercel-internal-playground` team. The
+`vieko-constructs` project in the `vercel-internal-playground` team (named
+`vieko-golem-sandbox` until 2026-12-02; the project id is the same). The
 controller runs OIDC lookup from `scripts/sandbox`, so linking only the repo
 root or a caller's unrelated project is not sufficient. The required gh-sts
-policy id is `vieko-golem-sandbox-development`; it is tracked in
-vercel/infra #38908. Do not retry a 403 or otherwise repeat a policy denial:
+policy id is `vieko-constructs-development`; it is tracked in
+vercel/infra #42514. Do not retry a 403 or otherwise repeat a policy denial:
 repeated denials have no decay and can ban the source IP.
 
 Prepare a request JSON file and point `ANVIL_SANDBOX_REQUEST` at it before

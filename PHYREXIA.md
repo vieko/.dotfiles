@@ -36,7 +36,7 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   `turbo run ... --concurrency=4` when a wide gate is unavoidable. Each
   member's diff gets its own review.
 - **Sandbox lane**: `summon-golem.sh --sandbox` runs a golem on a Vercel
-  Sandbox (project `vieko-golem-sandbox`, team
+  Sandbox (project `vieko-constructs`, team
   `vercel-internal-playground`), with no secret in the VM. It is the way
   past the 6-golem ceiling, and the default lane from 2026-11-27 (the
   user's direction: sandboxes almost always). Spend needs no approval
@@ -80,7 +80,7 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   Drill: `scripts/familiar-remote/drill/wake-drill.sh` (its own driver,
   state directory and proxy; the launchd driver is not touched).
   `--host hosted` runs the agent loop on Vercel instead
-  (`scripts/familiar-hosted/`, project `vieko-golem-sandbox`), so the
+  (`scripts/familiar-hosted/`, project `vieko-constructs`), so the
   familiar goes on while the Mac sleeps. The Mac's driver is its bridge:
   reports, messages, the approval inbox and the PR still happen here,
   with the Mac's GitHub login, and wait while the Mac is away. Pick it

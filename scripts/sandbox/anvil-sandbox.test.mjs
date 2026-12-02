@@ -19,7 +19,7 @@ async function fixture(options={}) {
   const root=await fsNative.mkdtemp(path.join(os.tmpdir(),'anvil-sandbox-test-'));
   const home=path.join(root,'home'); await fsNative.mkdir(home);
   const repo=path.join(root,'repo'); await fsNative.mkdir(repo);
-  const req={repoUrl:'https://github.com/acme/repo.git',forkSha:sha,specPath:'spec.md',gate:['npm test'],scopes:['src/**'],contracts:[],model:'luna',snapshotId:'snapshot-approved',teamId:'team-test',projectId:'project-test',ghStsPolicy:'vieko-golem-sandbox-development',vcpus:2,timeoutMs:600000,localRepo:repo,dispatchId:'dispatch-123',summonerAddress:'session-address',...(options.req??{})};
+  const req={repoUrl:'https://github.com/acme/repo.git',forkSha:sha,specPath:'spec.md',gate:['npm test'],scopes:['src/**'],contracts:[],model:'luna',snapshotId:'snapshot-approved',teamId:'team-test',projectId:'project-test',ghStsPolicy:'vieko-constructs-development',vcpus:2,timeoutMs:600000,localRepo:repo,dispatchId:'dispatch-123',summonerAddress:'session-address',...(options.req??{})};
   await fsNative.writeFile(path.join(root,'spec.md'),'spec contents\n');
   const request=path.join(root,'request.json'); await fsNative.writeFile(request,JSON.stringify(req));
   const calls=[]; let runNumber=0; let interruptedNow=false;
@@ -75,7 +75,7 @@ for (const missing of keys) test(`request validation missing ${missing} has no c
   const r=await f.run(); assert.equal(r.exitCode,4); assert.equal(f.calls.some(c=>c[0]==='create'),false); await f.clean();
 });
 
-const baseRequest={repoUrl:'https://github.com/acme/repo.git',forkSha:sha,specPath:'spec.md',gate:['npm test'],scopes:['src/**'],contracts:[],model:'luna',snapshotId:'snapshot-approved',teamId:'team-test',projectId:'project-test',ghStsPolicy:'vieko-golem-sandbox-development',vcpus:2,timeoutMs:600000,localRepo:'/tmp/repo',dispatchId:'dispatch-123',summonerAddress:'session-address'};
+const baseRequest={repoUrl:'https://github.com/acme/repo.git',forkSha:sha,specPath:'spec.md',gate:['npm test'],scopes:['src/**'],contracts:[],model:'luna',snapshotId:'snapshot-approved',teamId:'team-test',projectId:'project-test',ghStsPolicy:'vieko-constructs-development',vcpus:2,timeoutMs:600000,localRepo:'/tmp/repo',dispatchId:'dispatch-123',summonerAddress:'session-address'};
 test('validateRequest accepts a request missing snapshotId, ghStsPolicy, or both (anvil#63)',async()=>{
   for(const drop of [['snapshotId'],['ghStsPolicy'],['snapshotId','ghStsPolicy']]){
     const r={...baseRequest};for(const k of drop)delete r[k];

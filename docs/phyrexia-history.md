@@ -79,6 +79,7 @@ unnamed Rex session names that session itself (`tab-title.ts`).
 
   **Sandbox lane (live since 2026-11-09).** `summon-golem.sh --sandbox`
   runs a golem on a 4 vCPU Vercel Sandbox (project `vieko-golem-sandbox`,
+  renamed `vieko-constructs` on 2026-12-02;
   team `vercel-internal-playground`) from a snapshot of the gtm checkout;
   no secret in the VM (development OIDC, gh-sts `contents: read`, gateway
   key brokered by the firewall). Setup is ~17 s, a gtm run 6 to 13 min,

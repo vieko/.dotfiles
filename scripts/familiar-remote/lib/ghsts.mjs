@@ -1,13 +1,13 @@
 // Read-only GitHub tokens from gh-sts for repos of the owners its policy
 // covers (vercel/*), minted from this Vercel project's OIDC identity: one
 // repo, contents: read, about an hour. The anvil sandbox lane uses the same
-// policy (docs/agent-maintenance.md, vercel/infra #38908). gh-sts bans a
+// policy (docs/agent-maintenance.md, vercel/infra #42514). gh-sts bans a
 // source IP after repeated denials with no decay, so a denial is remembered
 // for the life of the process and never asked again.
 
 export const GH_STS_URL = 'https://gh-sts.vercel-infra.com/token';
 export const STS_OWNERS = ['vercel'];
-export const DEFAULT_POLICY = 'vieko-golem-sandbox-development';
+export const DEFAULT_POLICY = 'vieko-constructs-development';
 /** A token with less than this left is minted again before it goes to a VM. */
 export const MARGIN_MS = 10 * 60_000;
 
