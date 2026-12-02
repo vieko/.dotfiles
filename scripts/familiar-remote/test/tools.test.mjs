@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reportTool, requestPublishTool, settlingOf } from '../lib/tools.mjs';
+import { reportTool, requestPublishTool, rerequestPublish, settlingOf } from '../lib/tools.mjs';
 import { deterministicChecks, modelReview, verdictFrom } from '../lib/review.mjs';
 import * as approvalsLib from '../../../pi/.pi/agent/extensions/destructive-guard/approvals.mjs';
 
@@ -245,5 +245,105 @@ test('resumePublish settles a pending publish after a restart, only on the same 
     await restarted.resumePublish(t.deps, { ...t.records.fam, sessionId: 'run1' });
     assert.match(t.notes.at(-1).text, /working tree changed/);
     assert.equal(t.records.fam.lastPublish.status, 'aborted');
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+/** A first publish whose approval expires, as round 5's quoted-brace one did. */
+async function expireFirst(t) {
+  const deps = { ...t.deps, approvals: { ...t.deps.approvals, waitFor: async () => 'expired' } };
+  assert.match(await run(deps, { title: 'fix: x', body: 'b' }, t.io), /did not approve the publish \(expired\)/);
+  t.records.fam = { ...t.records.fam, sessionId: 'run1', status: 'done' };
+  return t.records.fam.lastPublish;
+}
+
+test('rerequestPublish asks again for an expired publish with the same hash; the result goes to the summoner', async () => {
+  const t = setup();
+  try {
+    const lp = await expireFirst(t);
+    assert.equal(lp.status, 'expired');
+    assert.ok(lp.call && lp.reason && lp.hash && lp.digest && lp.title === 'fix: x' && lp.branch === 'vercel-sandbox/fam');
+    const notesBefore = t.notes.length;
+    const out = await rerequestPublish(t.deps, t.records.fam);
+    assert.match(out, /^asked the user again \(request \w+, after \w+ expired\)/);
+    await settlingOf('fam');
+    const reqs = approvalsLib.list({ dir: join(t.dir, 'approvals'), all: true });
+    assert.equal(reqs.length, 2);
+    assert.equal(reqs[0].hash, lp.hash);
+    assert.match(reqs[0].reason, /asked again by the summoner after request \w+ expired$/);
+    assert.equal(t.published.length, 1);
+    assert.equal(t.records.fam.lastPublish.status, 'published');
+    assert.equal(t.notes.length, notesBefore, 'the familiar is not woken');
+    assert.equal(t.sent.at(-1).to, 's-summoner000');
+    assert.match(t.sent.at(-1).body, /^Re-requested publish of remote familiar fam \(vieko\/pi-redact\): published: https:\/\/github.com\/vieko\/pi-redact\/pull\/9 .*The familiar was not told/);
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('rerequestPublish refuses: not expired, a busy or hosted familiar, a changed tree, an existing branch', async () => {
+  const t = setup();
+  try {
+    assert.match(await rerequestPublish(t.deps, t.records.fam), /not asked again: its last publish is none, not expired/);
+    await expireFirst(t);
+    assert.match(await rerequestPublish(t.deps, { ...t.records.fam, status: 'running' }), /the familiar is running; wait/);
+    assert.match(await rerequestPublish(t.deps, { ...t.records.fam, host: 'hosted' }), /local only/);
+    assert.match(await rerequestPublish(t.deps, { ...t.records.fam, lastPublish: { ...t.records.fam.lastPublish, call: undefined } }), /predates re-requests/);
+    t.deps.github.branchExists = async () => true;
+    assert.match(await rerequestPublish(t.deps, t.records.fam), /the branch vercel-sandbox\/fam exists already/);
+    t.deps.github.branchExists = async () => false;
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 5\n') };
+    assert.match(await rerequestPublish(t.deps, t.records.fam), /working tree changed/);
+    assert.equal(approvalsLib.list({ dir: join(t.dir, 'approvals'), all: true }).length, 1);
+    assert.equal(t.published.length, 0);
+    assert.ok(t.sent.every((m) => m.to === 's-summoner000' && /not asked again/.test(m.body)));
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('rerequestPublish on an update refuses a PR whose head moved', async () => {
+  const t = setup();
+  try {
+    assert.match(await run(t.deps, { title: 'fix: x', body: 'b' }, t.io), /^published/);
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 2\n') };
+    await expireFirst(t);
+    assert.ok(t.records.fam.published);
+    t.deps.github.pr = async () => ({ state: 'open', head: { sha: 'd'.repeat(40) } });
+    assert.match(await rerequestPublish(t.deps, t.records.fam), /head of PR #9 moved/);
+    t.deps.github.pr = async () => ({ state: 'open', head: { sha: 'c'.repeat(40) } });
+    assert.match(await rerequestPublish(t.deps, t.records.fam), /^asked the user again/);
+    await settlingOf('fam');
+    assert.equal(t.published.length, 2);
+  } finally { rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('request_publish with retitle sets the PR title and description on an update, and keeps it across a resume', async () => {
+  const t = setup();
+  try {
+    const patches = [];
+    t.deps.github.updatePr = async (repo, number, patch) => { patches.push({ repo, number, ...patch }); return {}; };
+    // On a first publish retitle is moot: the PR gets the text anyway.
+    assert.match(await run(t.deps, { title: 'fix: x', body: 'b', retitle: true }, t.io), /^published/);
+    assert.equal(patches.length, 0);
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 2\n') };
+    const out = await run(t.deps, { title: 'fix: y', body: 'new why', retitle: true }, t.io);
+    assert.match(out, /PR title and description set\)$/);
+    assert.deepEqual(patches, [{ repo: 'vieko/pi-redact', number: 9, title: 'fix: y', body: 'new why' }]);
+    const req = approvalsLib.list({ dir: join(t.dir, 'approvals'), all: true }).find((r) => /fix: y/.test(r.command));
+    assert.match(req.command, /and set the PR title and description to this commit's$/);
+    // Without retitle the PR text stays.
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 3\n') };
+    assert.doesNotMatch(await run(t.deps, { title: 'fix: z', body: '' }, t.io), /title and description/);
+    assert.equal(patches.length, 1);
+    // A failed PATCH keeps the commit and says so.
+    t.deps.github.updatePr = async () => { throw new Error('GitHub PATCH: 403'); };
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 4\n') };
+    assert.match(await run(t.deps, { title: 'fix: w', body: 'w', retitle: true }, t.io), /^published: .*; the PR title and description were not changed \(GitHub PATCH: 403\)$/);
+    assert.equal(t.records.fam.lastPublish.status, 'published');
+    // A pending retitle survives a driver restart.
+    t.files[0] = { ...t.files[0], content: Buffer.from('export const a = 6\n') };
+    t.deps.github.updatePr = async (repo, number, patch) => { patches.push({ repo, number, ...patch }); return {}; };
+    await requestPublishTool({ ...t.deps, approvals: { ...t.deps.approvals, waitFor: () => new Promise(() => {}) } }).execute({ title: 'fix: v', body: 'v', retitle: true }, t.io);
+    assert.equal(t.records.fam.lastPublish.retitle, true);
+    const restarted = await import('../lib/tools.mjs?retitle');
+    approvalsLib.decide(t.records.fam.lastPublish.approval, 'approved', 'test', { dir: join(t.dir, 'approvals') });
+    await restarted.resumePublish({ ...t.deps, approvals: { ...t.deps.approvals, waitFor: (id, hash, o) => approvalsLib.waitFor(id, hash, { ...o, dir: join(t.dir, 'approvals'), pollMs: 5 }) } }, { ...t.records.fam, sessionId: 'run1' });
+    assert.equal(patches.at(-1).title, 'fix: v');
   } finally { rmSync(t.dir, { recursive: true, force: true }); }
 });

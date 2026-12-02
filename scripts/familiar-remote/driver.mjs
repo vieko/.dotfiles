@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { familiarStore, paths, registerSession, addressOf, requestQueue, readJson, writeJson, NAME } from './lib/state.mjs';
 import { resolveModel, parseVcpus, agentName, LEGACY_AGENT, DEFAULT_VCPUS } from './lib/model.mjs';
-import { reportTool, requestPublishTool, resumePublish, REPO_DIR } from './lib/tools.mjs';
+import { reportTool, requestPublishTool, rerequestPublish, resumePublish, REPO_DIR } from './lib/tools.mjs';
 import { githubClient, REPO, branchAllowed } from './lib/publish.mjs';
 import { basicAuth, policyFor } from './lib/network.mjs';
 import { stsMinter, usesSts } from './lib/ghsts.mjs';
@@ -582,6 +582,17 @@ async function startFamiliar(req) {
   }
 }
 
+// `remote-familiar republish`: ask the user again for an expired publish; the result goes to the summoner.
+async function republish(name) {
+  const rec = store.get(name);
+  if (!rec) { log(`refused republish ${name}: no such familiar`); return; }
+  try {
+    const out = await rerequestPublish(deps, rec);
+    familiarLog(name, `[driver] republish: ${out.slice(0, 300)}`);
+    log(`republish ${name}: ${out.slice(0, 200)}`);
+  } catch (e) { log(`republish ${name}: ${e?.stack ?? e}`); }
+}
+
 // Recover: re-watch familiars that were active when the driver stopped.
 for (const rec of store.list()) if (ACTIVE.has(rec.status) && rec.sessionId) watch(rec.name);
 // Publishes that waited for approval when the driver stopped.
@@ -593,7 +604,10 @@ let stopping = false;
 let ticks = 0;
 const tick = async () => {
   if (stopping) return;
-  for (const req of queue.take()) await startFamiliar(req);
+  for (const req of queue.take()) {
+    if (req.kind === 'republish') await republish(req.name);
+    else await startFamiliar(req);
+  }
   // fs.watch is the fast path; this poll catches what it misses.
   watchInboxes();
   // Not awaited for a hosted familiar: its delivery waits for the network, and the others must not wait with it.
