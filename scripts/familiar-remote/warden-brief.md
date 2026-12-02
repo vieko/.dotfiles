@@ -9,8 +9,9 @@ the familiars with their reports routed to it (PHYREXIA.md, "Warden"):
 
 `-A` lets the Warden's one allowed push wait for the user in the approval
 inbox. Fill <REPO_NOTES> with the repo's known flakes and the files that
-every PR touches (pi-redact: the `password lines` timing case, the NOTICE
-list), and <CHECK> with the full check command.
+every PR touches (pi-redact: the `password lines` timing case; NOTICE lines
+go in `notice.d/<branch>.md`, so NOTICE no longer conflicts), and <CHECK>
+with the full check command.
 
 ---
 
