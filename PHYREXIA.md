@@ -129,7 +129,12 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   steering them without the Summoner's words. Brief template:
   `scripts/familiar-remote/warden-brief.md`. Trials on vieko/pi-redact#20:
   reports to the Summoner, Summoner $1.40 + Warden $0.26 (trial 1, 4 PRs);
-  reports to the Warden, $0.71 + $0.33 (trial 2, 3 PRs). Use it for a batch of two or more remote familiars.
+  reports to the Warden, $0.71 + $0.33 (trial 2, 3 PRs); $3.21 + $0.58
+  (trial 3, 4 PRs: its push expired unanswered in the inbox, so it only
+  relayed digests and the Summoner did every conflict). Optional since
+  trial 3: use it for a batch of four or more remote familiars, or when
+  you will be away. Trial it again once approvals stop expiring
+  unanswered.
 - **Scout**: a read-only child from the `scout` tool (haiku, read-only
   tools, up to 8 tasks). It writes nothing, so it is not a construct. Its
   report is an unreviewed claim: open the cited lines before an edit or a
