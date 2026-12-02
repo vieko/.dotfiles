@@ -101,7 +101,10 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   never for a publish): mid-turn it lands as a steer,
   after its report it starts a new turn on the same VM, and a second
   `request_publish` adds a signed commit to its open PR (proven live:
-  vieko/pi-redact#13). The publish review denies a real secret but holds
+  vieko/pi-redact#13); with `retitle` it also sets the PR title and
+  description. A publish whose approval expired can be asked again
+  from the same tree with `remote-familiar republish <name>`: no new
+  familiar turn, and the result comes to the Summoner. The publish review denies a real secret but holds
   a generated test key for the user. Away from the desk, the overview is
   on the tailnet at `https://phyrexia.tailc2994c.ts.net` (`tailscale
   serve`; off with `tailscale serve --https=443 off`). Each familiar gets its own model (`-m`, default fable) and VM size
@@ -261,7 +264,8 @@ Rules:
   (Sigil overview, macOS alert, or `approvals list|approve|deny`). With
   `-A` plain pushes and PR creates and merges ask too, and a window
   familiar asks in the inbox, not in its own 60 s dialog. A held call
-  waits 30 minutes (`PI_APPROVAL_WAIT_MS`), then is blocked.
+  waits 30 minutes (`PI_APPROVAL_WAIT_MS`), with a second alert 5
+  minutes before it expires, then is blocked.
 - **The Summoner speaks for the user within the brief.** pi-post stamps
   messages from the Familiar's parent; those cover scope changes and
   recoverable git steps in the Familiar's own worktree. Without a parent

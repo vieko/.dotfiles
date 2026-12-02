@@ -33,12 +33,13 @@ export const cutNotice = (length) => ` It was cut at ${REPORT_LIMIT} of ${length
 export const PUBLISH_SPEC = {
   name: 'request_publish',
   label: 'Request publish',
-  description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call returns once the user is asked; end your turn then. The result (PR URL, or why not) comes later as a message from the driver, and you report after it. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are.`,
+  description: `Publish your changes in ${REPO_DIR} as a pull request. The driver takes every changed file in the working tree against the commit you cloned, checks it, and asks the user to approve it; it then commits on your branch (${BRANCH_PREFIX}<your name> unless the brief names one; a signed commit) and opens the PR. This call returns once the user is asked; end your turn then. The result (PR URL, or why not) comes later as a message from the driver, and you report after it. You cannot push yourself. Call it when the work is done and the tests pass. Once your PR is open, calling it again pushes one more commit to the same PR with everything that changed since; the PR title and description stay as they are unless you set retitle.`,
   inputSchema: {
     type: 'object',
     properties: {
       title: { type: 'string', description: 'PR title and commit headline: lowercase conventional commit, e.g. "fix(redact): keep trailing newline".' },
       body: { type: 'string', description: 'PR description: what changes for a user, and why.' },
+      retitle: { type: 'boolean', description: 'Only on a call that updates your open PR: also set the PR title and description to title and body. Use it when a rework changed what the PR does.' },
     },
     required: ['title', 'body'],
     additionalProperties: false,

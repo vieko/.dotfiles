@@ -127,6 +127,7 @@ export function githubClient({ token, fetch = globalThis.fetch, api = 'https://a
     },
     openPr: (repo, pr) => call('POST', `/repos/${repo}/pulls`, pr),
     pr: (repo, number) => call('GET', `/repos/${repo}/pulls/${number}`),
+    updatePr: (repo, number, patch) => call('PATCH', `/repos/${repo}/pulls/${number}`, patch),
   };
 }
 

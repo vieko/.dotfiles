@@ -14,6 +14,9 @@
 //                                         (sent as a process; send_message from the
 //                                         summoner session gets the summoner stamp)
 //   remote-familiar clean <name>          delete the familiar's VM and Drive
+//   remote-familiar republish <name>      ask the user again for a publish whose approval
+//                                         expired, from the same tree; the result comes to
+//                                         the familiar's summoner, and the familiar is not woken
 //   remote-familiar driver install|uninstall|status|run
 //   remote-familiar image build|status     the VM image with a C toolchain (build restarts the driver)
 //
@@ -160,6 +163,17 @@ switch (cmd) {
     process.stdout.write(r.stdout || 'sent\n');
     break;
   }
+  case 'republish': {
+    const rec = familiarStore(P.root).get(args[0] ?? '');
+    if (!rec) die(`no remote familiar ${args[0]}`, 3);
+    const lp = rec.lastPublish;
+    if (lp?.status !== 'expired') die(`${rec.name}: its last publish is ${lp?.status ?? 'none'}, not expired`, 4);
+    if (!lp.call) die(`${rec.name}: the expired request predates re-requests; send the familiar a message to call request_publish again`, 4);
+    if (!driverAlive()) die('the driver is not running; start it first (remote-familiar driver install)', 4);
+    requestQueue(P.root).add({ kind: 'republish', name: rec.name });
+    process.stdout.write(`queued: the driver asks the user again for ${rec.name}'s publish (expired request ${lp.approval}). The result goes to ${rec.summoner ?? 'nobody (no summoner)'}; the familiar is not woken.\n`);
+    break;
+  }
   case 'show': {
     const rec = familiarStore(P.root).get(args[0] ?? '');
     if (!rec) die(`no remote familiar ${args[0]}`, 3);
@@ -247,6 +261,6 @@ switch (cmd) {
     break;
   }
   default:
-    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n").slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+    process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n// The driver")[0].split("\n").slice(1).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
     if (cmd && cmd !== 'help' && cmd !== '--help') process.exitCode = 2;
 }
