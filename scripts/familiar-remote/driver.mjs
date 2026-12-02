@@ -28,7 +28,7 @@ import { hostedClient, hostedConfig, loginBlocksPublish, privateBlocksHosted, re
 import { vercelLogin } from './lib/auth.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-golem-sandbox).
+// OIDC for the Sandbox SDK resolves the project from the cwd's .vercel link (vieko-constructs).
 process.chdir(here);
 
 const approvalsLib = join(here, '..', '..', 'pi', '.pi', 'agent', 'extensions', 'destructive-guard', 'approvals.mjs');
