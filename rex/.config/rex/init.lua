@@ -369,3 +369,11 @@ rex.action{
     error("no tiled layer in the active window", 0)
   end,
 }
+
+-- Program resume ------------------------------------------------------------
+
+-- Pi reports `pi --session <id>` over OSC 7577 so Rex can reopen it after a
+-- server restart. Rex preview.25 ships no pi rule (its docs say it does), so
+-- trust the plain command. We start pi without restriction flags; familiars
+-- add --name/--provider/--model, which pi leaves out of the report.
+rex.set("resume.trust.pi", { command = { "pi", "--session", rex.match.uuid } })
