@@ -41,8 +41,12 @@ installed, diffs the gateway catalog against the previous release, and
 flags any model id we name that the new catalog lacks. A type pass is not
 the whole check: for every Changed, Breaking or Added item, search the
 `~/dev` checkouts for the API it touches (`rg` over their `extensions/`,
-`src/` and `integrations/pi/`) and say whether the behaviour change
-reaches them. For each new catalog model, say whether it is a cheaper or
+`src/`, `test/` and `integrations/pi/`) and say whether the behaviour
+change reaches them. For a Removed or Breaking item, search for the exact
+name too: tests on loose mocks call removed APIs that the type pass
+misses (pi 1.7.0's `getEnableInstallTelemetry()` in an anvil test). When
+an item reaches anvil, the proof is a bump branch that passes
+`npm run check` there. For each new catalog model, say whether it is a cheaper or
 newer member of a family we already use (it may replace an alias), and
 whether anvil's pinned SDK can resolve it yet.
 
@@ -54,6 +58,11 @@ diff <(jq -S 'del(.lastChangelogVersion,.extensionChangelogVersions,.enabledMode
 ```
 
 Report differences and whether `setup-pi.sh` would revert something wanted.
+
+**Other tools.** When an item depends on another program (a terminal
+protocol, Rex, an MCP server), check the installed version and its live
+state (`rex version`, `rex config check`), not only its docs: Rex's docs
+listed a built-in pi resume rule that preview.25 did not ship.
 
 **Report**, compact: the adopt/update/fixes buckets with the file each touches,
 the drift result, then lettered options for what to do now, recommended one

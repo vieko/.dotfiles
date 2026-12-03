@@ -145,6 +145,33 @@ Linux-only packages are out of scope (no Rex Linux client).
   inbox, board, role, parent), the same as a `remind-at.sh` resume.
   Drop our rule once Rex ships one (`rex config check` lists it).
 
+## Restarting the Rex server
+
+A restart ends every program in a Rex pane; panes, tabs and labels come
+back, and a pi with a trusted resume record comes back in its session.
+Detached work (`pr-wait --detach`, launchd jobs) has no tty and is not
+affected. Golems and `pi -p` runs in panes are killed and do not resume.
+
+1. Check that no turn, Golem or pane-bound waiter is running. A turn is
+   in progress when the session file's last entry is an assistant
+   message with `stopReason: toolUse`.
+2. In each pane that runs pi, check its record:
+   `rex block call -s <session> -b <block> program_resume_records`.
+   `"trusted":true` comes back by itself. Note the session id and the
+   block id of the others (pi < 1.7.0, restriction flags, no rule).
+3. Settings, Server, Restart (or Stop Server, Start Server). Check
+   `rex version`.
+4. Reopen the noted sessions in their own panes:
+   `rex send -s <session> -b <block> "cd <dir> && pi --session <id>"$'\r'`.
+
+To tell whether a pi session is live, use the pi-post registry
+(`~/.pi/agent/post/registry/*.json`: `pid` plus `kill -0`), not
+`pgrep -f <id>`: Node rewrites pi's command line to `pi`, and macOS
+`pgrep` skips the caller's ancestors. First run on 2026-12-03
+(preview.14 to preview.25): 14 sessions reopened by hand, matched to
+blocks by the time prefix of their ids because the block ids were not
+recorded.
+
 ## Applied 2026-10-31
 
 - Karabiner: `com.superlogical.rex` added to every terminal exclusion
