@@ -147,6 +147,11 @@ const redactions = [];
 // model, cost, input/output tokens, ms, ops, applied, rejected, error). Like
 // counsel, its spend is outside totals.tru; the footer no longer shows it.
 const sigilRuns = [];
+// `usage` entries (pi >= 1.8.0 `pi.appendUsage()`): extension model calls
+// outside the transcript, e.g. kind "tab-title". pi counts them in the
+// footer; here they stay outside totals.tru and are reported by kind. Keyed
+// by entry id so a forked file does not count them twice.
+const extUsage = new Map();
 // Learning signals: typed prompts that correct the agent, and typed prompts
 // that name a skill's quoted trigger phrase in a session that never loaded
 // that skill. Both feed the "Proposed changes" step in ../SKILL.md.
@@ -296,6 +301,11 @@ for (const dir of readdirSync(root)) {
 				const d = e.data;
 				const sts = d.at ?? new Date(e.timestamp).getTime();
 				if (sts >= since && sts <= until) sigilRuns.push({ ts: sts, when: mt(sts), dir: s.dir, map: d.map ?? "?", model: (d.model ?? "?").split("/").pop(), cost: d.cost ?? 0, input: d.input ?? 0, output: d.output ?? 0, ms: d.ms ?? 0, ops: d.ops ?? 0, applied: d.applied ?? 0, rejected: d.rejected?.length ?? 0, unparsed: !!d.unparsed, error: d.error ?? "" });
+				continue;
+			}
+			if (e.type === "usage" && e.usage?.cost) {
+				const uts = new Date(e.timestamp).getTime();
+				if (uts >= since && uts <= until) extUsage.set(`${e.id}:${e.timestamp}`, { kind: e.kind ?? "?", model: (e.model ?? "?").split("/").pop(), cost: e.usage.cost.total ?? 0 });
 				continue;
 			}
 			if (e.type === "custom" && e.customType === "counsel" && e.data) {
@@ -488,6 +498,15 @@ P();
 P(`Sessions with turns in window: ${sessions.length}. Assistant turns: ${totals.turns}. User turns: ${totals.user}. Tool calls: ${totals.toolCalls} (errors ${totals.toolErrors}).`);
 if (forkDupes) P(`Fork duplicates skipped: ${forkDupes} assistant turns appeared in more than one session file (counted once).`);
 P(`Spend: pi-reported ${usd(totals.pi)}, true ≈ ${usd(totals.tru)}${longRetention ? " (1h cache writes repriced at 2x input; pi#9210)" : ""}. By type (pi-reported): input ${usd(totals.byType.input)}, output ${usd(totals.byType.output)}, cacheRead ${usd(totals.byType.cacheRead)}, cacheWrite ${usd(totals.byType.cacheWrite)}.`);
+if (extUsage.size) {
+	const byKind = {};
+	for (const x of extUsage.values()) {
+		byKind[x.kind] ??= { n: 0, cost: 0 };
+		byKind[x.kind].n++;
+		byKind[x.kind].cost += x.cost;
+	}
+	P(`Extension usage (pi.appendUsage, outside the totals above): ${Object.entries(byKind).map(([k, v]) => `${k} ${v.n} calls \$${v.cost.toFixed(4)}`).join(", ")}.`);
+}
 if (longRetention) P(`1h TTL: premium paid ≈ ${usd(ttl.premium)}, rewrites avoided on 5-60m gaps ≈ ${usd(ttl.saved)}, net ${ttl.saved - ttl.premium >= 0 ? "+" : ""}${usd(ttl.saved - ttl.premium)}.`);
 P();
 P(`## Per day`);

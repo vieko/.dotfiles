@@ -165,18 +165,22 @@ Vercel deployment-protection bypass token. On a new host, create
 
 - **Linear**: OAuth via dynamic client registration. `pi mcp login linear`
   opens the browser; tokens land in `~/.pi/agent/mcp-auth.json`. Default
-  `codemode` exposure is deliberate (76 tools); the model calls
-  `mcp__linear__<tool>` from `codemode` scripts or loads a few with
-  `tool_search`. Add a `toolExposure` block to declare hot tools directly.
+  `codemode` exposure is deliberate (89 tools as of 2026-12-10); the
+  model looks tools up with `api("linear", { query })` (pi >= 1.9.0) and
+  calls `mcp__linear__<tool>` from `codemode` scripts. `tool_search` is
+  only active for `deferred` servers, so it does not reach Linear. Add a
+  `toolExposure` block to declare hot tools directly.
 - **Index**: the `<token>` is the Index project's protection-bypass secret
   (Vercel dashboard, or copy from PHYREXIA's file). Goes through `mcp-remote`
   over stdio because native HTTP clients cannot carry the bypass header
   across every OAuth request (Cameron, 2026-08-19). mcp-remote owns the Okta
   flow and stores tokens in `~/.mcp-auth`; the first Index tool call opens
   the browser. Never `pi mcp login index`.
-- `description` (pi >= 0.99.2) is the one-liner shown in the `mcp_servers`
-  system prompt section and the text `searchTools()` ranks the server's
-  tools by. Without it pi falls back to the first line of the server's own
+- `description` (pi >= 0.99.2) is the one-liner that lists the server in
+  the system prompt and the text tool search ranks the server's tools by.
+  With codemode on (`+codemode` in `settings.base.json`), pi >= 1.9.0
+  lists a connected server in the `codemode` section as a namespace;
+  servers not yet connected stay in `mcp_servers`. Without it pi falls back to the first line of the server's own
   instructions, which for Linear is a formatting note, not a summary.
 - Verify with `pi mcp list` (exit 0 = every enabled server connected).
   Running sessions pick up config changes on `/reload`.

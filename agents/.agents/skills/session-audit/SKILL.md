@@ -66,7 +66,10 @@ converges on pi-reported $ and the repricing note can be dropped.
      `supportsMidConvoToolChanges: false` each one is a full rewrite.
      Week 45 added two more: an `mcp_servers`-only change (an MCP server
      with no static `description` in `~/.pi/agent/mcp.json` gains its
-     summary on connect; give every server one) and a `pi-redact` entry
+     summary on connect; give every server one; since pi 1.9.0 a
+     connected server is listed in the `codemode` section instead, which
+     pi appends to the conversation when it changes, so look for a
+     `codemode`-only change too) and a `pi-redact` entry
      with fresh values just before the miss (pi-redact#4). Sigil
      feature merges that change its tool descriptions cost one rewrite
      per live session (~$1.30; 5 misses, $6.43 on 11-15/16): accepted

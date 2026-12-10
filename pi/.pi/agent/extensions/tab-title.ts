@@ -445,6 +445,8 @@ export default function (pi: ExtensionAPI) {
 				{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
 				{ maxTokens, signal: ac.signal } as never,
 			);
+			// Background calls are not session messages; record them so the footer cost and /session count them.
+			if (res.usage) pi.appendUsage({ kind: "tab-title", provider: res.provider, model: res.model, usage: res.usage });
 			if (res.stopReason === "error" || res.stopReason === "aborted") {
 				log(`model ${res.stopReason}: ${res.errorMessage ?? ""}`);
 				return undefined;

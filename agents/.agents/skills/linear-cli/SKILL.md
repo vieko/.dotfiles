@@ -10,8 +10,8 @@ allowed-tools: Bash(linear:*), Bash(curl:*)
 
 **In a Pi session, prefer Linear MCP** (pi's built-in MCP support, server
 `linear` in `~/.pi/agent/mcp.json`, exposed as `codemode`: call
-`mcp__linear__<tool>` from a `codemode` script, or load tools with
-`tool_search`). It is the
+`mcp__linear__<tool>` from a `codemode` script; `tool_search` does not
+reach it). It is the
 workspace-sanctioned agent route now that personal API keys are disabled,
 needs no shell key, resolves `assignee: "me"`, and its default payloads are
 2-3x smaller than linearis's full-object dumps (measured 2026-09-24: list
@@ -30,12 +30,10 @@ making that the server does not warn about:
   update; there is no `create_issue`), `list_comments` (`get_issue` has
   no comments), `save_comment`, `list_projects`, `list_custom_views`,
   `list_issue_labels`, `list_issue_statuses`, `whoami`. Unsure of a
-  signature: run `text(await describeTool('mcp__linear__<name>'))`; it
-  returns a string. `ALL_TOOLS` is an array of `{name, description}`
-  objects, not strings: `ALL_TOOLS.map(t => t.name)`.
-- Never declare a variable named `tools` in the script. It shadows the
-  codemode global and fails with `SyntaxError: invalid redefinition of
-  parameter name`.
+  signature: `return await api("linear.save_issue")`, or search with
+  `return await api({ query: "cycle", namespace: "linear" })` (pi >=
+  1.9.0; ask for several at once). `tools.mcp__linear` is the namespace,
+  not a callable tool.
 - `list_issues` `fields` is a fixed enum: `id` is the identifier
   (`GTMENG-123`, there is no `identifier`), and the state is `status`,
   not `state`. The `state` filter argument is separate and fine.
