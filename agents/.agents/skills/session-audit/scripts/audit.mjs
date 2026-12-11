@@ -145,10 +145,13 @@ const familiars = [];
 const redactions = [];
 // sigil's map observer appends a `sigil-map-run` custom entry per run (map,
 // model, cost, input/output tokens, ms, ops, applied, rejected, error). Like
-// counsel, its spend is outside totals.tru. Since sigil adopted
-// pi.appendUsage it also writes a `sigil-map` usage record per model call
-// (footer cost); extUsage skips that kind so the run is counted once.
+// counsel, its spend is outside totals.tru. Since sigil#215 the cost of a
+// run is only in a `sigil-map` usage record with the map id as `note`
+// (sigilUsage); run entries have `cost` only from before that or on pi
+// < 1.8.0. Records without a note (sigil#214, both had the cost) are
+// skipped, so no run is counted twice.
 const sigilRuns = [];
+const sigilUsage = new Map();
 // `usage` entries (pi >= 1.8.0 `pi.appendUsage()`): extension model calls
 // outside the transcript, e.g. kind "tab-title". pi counts them in the
 // footer; here they stay outside totals.tru and are reported by kind. Keyed
@@ -306,7 +309,11 @@ for (const dir of readdirSync(root)) {
 				if (sts >= since && sts <= until) sigilRuns.push({ ts: sts, when: mt(sts), dir: s.dir, map: d.map ?? "?", model: (d.model ?? "?").split("/").pop(), cost: d.cost ?? 0, input: d.input ?? 0, output: d.output ?? 0, ms: d.ms ?? 0, ops: d.ops ?? 0, applied: d.applied ?? 0, rejected: d.rejected?.length ?? 0, unparsed: !!d.unparsed, error: d.error ?? "" });
 				continue;
 			}
-			if (e.type === "usage" && e.kind === "sigil-map") continue;
+			if (e.type === "usage" && e.kind === "sigil-map") {
+				const uts = new Date(e.timestamp).getTime();
+				if (e.note && uts >= since && uts <= until) sigilUsage.set(`${e.id}:${e.timestamp}`, { map: e.note, model: (e.model ?? "?").split("/").pop(), cost: e.usage?.cost?.total ?? 0 });
+				continue;
+			}
 			if (e.type === "usage" && e.usage?.cost) {
 				const uts = new Date(e.timestamp).getTime();
 				if (uts >= since && uts <= until) extUsage.set(`${e.id}:${e.timestamp}`, { kind: e.kind ?? "?", model: (e.model ?? "?").split("/").pop(), cost: e.usage.cost.total ?? 0 });
@@ -659,7 +666,8 @@ if (redactions.length) {
 P();
 P(`## Sigil observer (\`sigil-map-run\` entries: ${sigilRuns.length})`);
 if (sigilRuns.length) {
-	const sSpend = sum(sigilRuns, (r) => r.cost);
+	const usage = [...sigilUsage.values()];
+	const sSpend = sum(sigilRuns, (r) => r.cost) + sum(usage, (u) => u.cost);
 	const failed = sigilRuns.filter((r) => r.error);
 	const bySM = {};
 	for (const r of sigilRuns) {
@@ -667,6 +675,11 @@ if (sigilRuns.length) {
 		bySM[k] ??= { n: 0, cost: 0 };
 		bySM[k].n++;
 		bySM[k].cost += r.cost;
+	}
+	for (const u of usage) {
+		const k = `${u.map} (${u.model})`;
+		bySM[k] ??= { n: 0, cost: 0 };
+		bySM[k].cost += u.cost;
 	}
 	P(`Runs: ${sigilRuns.length} in ${new Set(sigilRuns.map((r) => r.dir)).size} dirs. Spend $${sSpend.toFixed(3)} (avg $${(sSpend / sigilRuns.length).toFixed(4)}, ${totals.tru ? ((100 * sSpend) / totals.tru).toFixed(2) : "?"}% of session true $). Avg ${Math.round(sum(sigilRuns, (r) => r.ms) / sigilRuns.length / 1000)}s, ${Math.round(sum(sigilRuns, (r) => r.input) / sigilRuns.length / 1000)}K in. Ops ${sum(sigilRuns, (r) => r.ops)}, applied ${sum(sigilRuns, (r) => r.applied)}, rejected ${sum(sigilRuns, (r) => r.rejected)}, unparsed replies ${sigilRuns.filter((r) => r.unparsed).length}, errors ${failed.length}.`);
 	P(`By map: ${Object.entries(bySM).sort((a, b) => b[1].cost - a[1].cost).map(([k, v]) => `${k}=${v.n} ($${v.cost.toFixed(3)})`).join(", ")}.`);
