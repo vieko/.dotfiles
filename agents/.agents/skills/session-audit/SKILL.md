@@ -121,9 +121,11 @@ converges on pi-reported $ and the repricing note can be dropped.
    line, or a cost banner), not more text.
 11. **Sigil observer.** sigil's map observer writes a `sigil-map-run`
    custom entry per run (cost, tokens, ms, ops applied/rejected, error).
-   The section sums spend by map and model, outside session true $. This
-   is the only place observer cost shows; the footer no longer carries
-   it. Week 41 baseline: ~$0.005/run, 0.16% of spend. Act on errors or
+   The section sums spend by map and model, outside session true $.
+   Since sigil adopted `pi.appendUsage`, each run also writes a
+   `sigil-map` usage record so the footer counts it; the script skips
+   that kind on the extension-usage line so the run is counted once.
+   Week 41 baseline: ~$0.005/run, 0.16% of spend. Act on errors or
    rejected ops before cost.
 12. **Constructs.** `summons.log` gives dispatch counts by kind/vessel;
    `anvil status --all --since` gives verdicts, attempts, and USD. Compute

@@ -145,12 +145,15 @@ const familiars = [];
 const redactions = [];
 // sigil's map observer appends a `sigil-map-run` custom entry per run (map,
 // model, cost, input/output tokens, ms, ops, applied, rejected, error). Like
-// counsel, its spend is outside totals.tru; the footer no longer shows it.
+// counsel, its spend is outside totals.tru. Since sigil adopted
+// pi.appendUsage it also writes a `sigil-map` usage record per model call
+// (footer cost); extUsage skips that kind so the run is counted once.
 const sigilRuns = [];
 // `usage` entries (pi >= 1.8.0 `pi.appendUsage()`): extension model calls
 // outside the transcript, e.g. kind "tab-title". pi counts them in the
 // footer; here they stay outside totals.tru and are reported by kind. Keyed
-// by entry id so a forked file does not count them twice.
+// by entry id so a forked file does not count them twice. Pi writes kind
+// "cache_warm" itself (cache warming); it is reported on its own line.
 const extUsage = new Map();
 // Learning signals: typed prompts that correct the agent, and typed prompts
 // that name a skill's quoted trigger phrase in a session that never loaded
@@ -303,6 +306,7 @@ for (const dir of readdirSync(root)) {
 				if (sts >= since && sts <= until) sigilRuns.push({ ts: sts, when: mt(sts), dir: s.dir, map: d.map ?? "?", model: (d.model ?? "?").split("/").pop(), cost: d.cost ?? 0, input: d.input ?? 0, output: d.output ?? 0, ms: d.ms ?? 0, ops: d.ops ?? 0, applied: d.applied ?? 0, rejected: d.rejected?.length ?? 0, unparsed: !!d.unparsed, error: d.error ?? "" });
 				continue;
 			}
+			if (e.type === "usage" && e.kind === "sigil-map") continue;
 			if (e.type === "usage" && e.usage?.cost) {
 				const uts = new Date(e.timestamp).getTime();
 				if (uts >= since && uts <= until) extUsage.set(`${e.id}:${e.timestamp}`, { kind: e.kind ?? "?", model: (e.model ?? "?").split("/").pop(), cost: e.usage.cost.total ?? 0 });
@@ -500,12 +504,18 @@ if (forkDupes) P(`Fork duplicates skipped: ${forkDupes} assistant turns appeared
 P(`Spend: pi-reported ${usd(totals.pi)}, true ≈ ${usd(totals.tru)}${longRetention ? " (1h cache writes repriced at 2x input; pi#9210)" : ""}. By type (pi-reported): input ${usd(totals.byType.input)}, output ${usd(totals.byType.output)}, cacheRead ${usd(totals.byType.cacheRead)}, cacheWrite ${usd(totals.byType.cacheWrite)}.`);
 if (extUsage.size) {
 	const byKind = {};
+	let warm = { n: 0, cost: 0 };
 	for (const x of extUsage.values()) {
+		if (x.kind === "cache_warm") {
+			warm = { n: warm.n + 1, cost: warm.cost + x.cost };
+			continue;
+		}
 		byKind[x.kind] ??= { n: 0, cost: 0 };
 		byKind[x.kind].n++;
 		byKind[x.kind].cost += x.cost;
 	}
-	P(`Extension usage (pi.appendUsage, outside the totals above): ${Object.entries(byKind).map(([k, v]) => `${k} ${v.n} calls \$${v.cost.toFixed(4)}`).join(", ")}.`);
+	if (Object.keys(byKind).length) P(`Extension usage (pi.appendUsage, outside the totals above): ${Object.entries(byKind).map(([k, v]) => `${k} ${v.n} calls \$${v.cost.toFixed(4)}`).join(", ")}.`);
+	if (warm.n) P(`Cache warming (pi, outside the totals above): ${warm.n} requests \$${warm.cost.toFixed(4)}.`);
 }
 if (longRetention) P(`1h TTL: premium paid ≈ ${usd(ttl.premium)}, rewrites avoided on 5-60m gaps ≈ ${usd(ttl.saved)}, net ${ttl.saved - ttl.premium >= 0 ? "+" : ""}${usd(ttl.saved - ttl.premium)}.`);
 P();
