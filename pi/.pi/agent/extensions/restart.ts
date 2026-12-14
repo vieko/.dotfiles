@@ -24,7 +24,7 @@
  * one rewrite cheaper.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -42,8 +42,26 @@ const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 function paneId(): string | undefined {
 	const env = process.env;
 	if (env.TMUX && env.TMUX_PANE) return env.TMUX_PANE;
-	if (env.REX_SESSION && env.REX_BLOCK) return `rex/${env.REX_SESSION}/${env.REX_BLOCK}`;
-	return undefined;
+	if (!env.REX_BLOCK) return undefined;
+	const session = env.REX_SESSION ?? rexSessionOf(env.REX_BLOCK);
+	return session ? `rex/${session}/${env.REX_BLOCK}` : undefined;
+}
+
+// Rex server preview.23 (2026-11-23) stopped setting REX_SESSION; ask Rex
+// which session the block is in.
+function rexSessionOf(block: string): string | undefined {
+	const bin = process.env.REX_BIN_DIR ? join(process.env.REX_BIN_DIR, "rex") : "rex";
+	try {
+		const out = execFileSync(bin, ["--autostart=false", "block", "inspect", block, "--json"], {
+			encoding: "utf8",
+			timeout: 5000,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		const id = (JSON.parse(out) as { session_id?: string }).session_id;
+		return id?.startsWith("session:") ? id : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function resumeCommand(cwd: string, sessionFile: string): string {

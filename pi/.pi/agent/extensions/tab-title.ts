@@ -354,7 +354,9 @@ export default function (pi: ExtensionAPI) {
 	let lastDigest = "";
 	let runId = 0;
 	let rexSync: Promise<void> = Promise.resolve();
-	const rexSession = process.env.REX_SESSION;
+	// Rex server preview.23 (2026-11-23) stopped setting REX_SESSION; without
+	// it the session comes from `rex block inspect` on REX_BLOCK.
+	let rexSession = process.env.REX_SESSION;
 	const rexBlock = process.env.REX_BLOCK;
 
 	const log = (line: string) => {
@@ -466,12 +468,19 @@ export default function (pi: ExtensionAPI) {
 	 * summoning-demons, or a label a person chose, is never changed.
 	 */
 	async function nameRexSession(ctx: ExtensionContext): Promise<void> {
-		if (!statusTarget || ctx.mode !== "tui" || !rexSession || !rexBlock) return;
+		if (!statusTarget || ctx.mode !== "tui" || !rexBlock) return;
 		const name = pi.getSessionName();
 		const label = name ? rexLabelOf(name) : undefined;
 		if (!label) return;
 		const rex = (...args: string[]) => pi.exec("rex", ["--autostart=false", ...args], { timeout: 5000 });
 		try {
+			if (!rexSession) {
+				const found = await rex("block", "inspect", rexBlock, "--json");
+				if (found.code !== 0) return;
+				const id = (JSON.parse(found.stdout) as { session_id?: string }).session_id;
+				if (!id?.startsWith("session:")) return;
+				rexSession = id;
+			}
 			const res = await rex("session", "inspect", rexSession, "--json");
 			if (res.code !== 0) return;
 			const view = JSON.parse(res.stdout) as {

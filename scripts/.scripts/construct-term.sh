@@ -18,7 +18,7 @@
 #                                          "<backend> <name> <window id>", all sessions
 #
 # Backend: tmux when $TMUX is set (tmux inside Rex is still tmux), else Rex
-# when $REX_SESSION is set. CONSTRUCT_TERM=tmux|rex overrides. `list` checks
+# when $REX_BLOCK (or the older $REX_SESSION) is set. CONSTRUCT_TERM=tmux|rex overrides. `list` checks
 # both, so it works from any shell.
 #
 # IDs: tmux pane ids (%12), or rex/<session id>/<block id>. Rex resolves a
@@ -51,8 +51,18 @@ backend() {
         *) die "CONSTRUCT_TERM must be tmux or rex" ;;
     esac
     if [[ -n "${TMUX:-}" ]]; then echo tmux
-    elif [[ -n "${REX_SESSION:-}" ]]; then echo rex
+    elif [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ]]; then echo rex
     else return 1; fi
+}
+
+# The session of the terminal this runs in. Rex server preview.23
+# (2026-11-23) stopped setting REX_SESSION; REX_BLOCK names the block.
+rex_self_session() {
+    if [[ -n "${REX_SESSION:-}" ]]; then echo "$REX_SESSION"; return; fi
+    local s
+    s=$("$1" block inspect "${REX_BLOCK:?}" --json | jq -r '.session_id // empty')
+    [[ "$s" == session:* ]] || die "no Rex session for block $REX_BLOCK"
+    echo "$s"
 }
 
 # Splits rex/<session>/<block> into REX_S and REX_B.
@@ -68,7 +78,7 @@ rex_stream_session() {
 }
 
 rex_open_window() {
-    local name=$1 dir=$2 stream=${3:-} rex out block session=${REX_SESSION:-}
+    local name=$1 dir=$2 stream=${3:-} rex out block session=""
     rex=$(rex_bin) || die "rex not found"
     if [[ -n "$stream" ]]; then
         session=$(rex_stream_session "$rex" "$stream")
@@ -82,6 +92,7 @@ rex_open_window() {
             return
         fi
     fi
+    [[ -n "$session" ]] || session=$(rex_self_session "$rex")
     out=$("$rex" "do" -s "$session" --args "$(jq -nc --arg name "$name" --arg cwd "$dir" '{name: $name, cwd: $cwd}')" -e '
         local w, err = rex.session.new_window{
             window_label = rex.args.name,
@@ -108,17 +119,18 @@ tmux_open_window() {
 }
 
 rex_open_split() {
-    local dir=$1 rex block
+    local dir=$1 rex block session
     rex=$(rex_bin) || die "rex not found"
-    block=$("$rex" split -s "$REX_SESSION" ${REX_BLOCK:+-b "$REX_BLOCK"} --focus=false --cwd "$dir" --json | jq -r '.block_ids[0]')
+    session=$(rex_self_session "$rex")
+    block=$("$rex" split -s "$session" ${REX_BLOCK:+-b "$REX_BLOCK"} --focus=false --cwd "$dir" --json | jq -r '.block_ids[0]')
     [[ "$block" == block:* ]] || die "rex split returned no block"
-    echo "rex/$REX_SESSION/$block"
+    echo "rex/$session/$block"
 }
 
 cmd=${1:-}; shift || true
 case "$cmd" in
     backend)
-        backend || die "neither tmux (\$TMUX) nor Rex (\$REX_SESSION)"
+        backend || die "neither tmux (\$TMUX) nor Rex (\$REX_BLOCK)"
         ;;
     open-window)
         [[ $# -eq 2 || $# -eq 3 ]] || die "usage: open-window NAME DIR [STREAM]"

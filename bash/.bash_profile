@@ -81,7 +81,10 @@ if [[ "$OSTYPE" == darwin* ]]; then
     for _opRexFile in "$_opRexDir"/*.env; do
         [[ -e "$_opRexFile" && "${_opRexFile##*/}" != "$_opRexId.env" ]] && rm -f "$_opRexFile"
     done
-    if [[ -n "$REX_SESSION" && "$REX_SERVER" == *"/rex/server.sock" && -n "$_opRexId" ]]; then
+    # REX_BLOCK, not REX_SESSION: Rex server preview.23 (2026-11-23) stopped
+    # setting REX_SESSION, which turned this cache off and brought back one
+    # prompt per tab.
+    if [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" && "$REX_SERVER" == *"/rex/server.sock" && -n "$_opRexId" ]]; then
         _opRexCache="$_opRexDir/$_opRexId.env"
     fi
 fi

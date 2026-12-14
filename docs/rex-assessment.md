@@ -447,3 +447,19 @@ Still open (no change):
 - Scrollback in layout restore: server 1.0.0 still says scrollback is
   not restored.
 - Public block plugins: nothing in the changelog.
+
+Broken by Rex and fixed (2026-12-14):
+
+- Server preview.23 (2026-11-23) stopped setting `REX_SESSION` in new
+  terminals; `REX_BLOCK` replaces it. The 1Password cache in
+  `.bash_profile` turned on only with `REX_SESSION`, so after the
+  2026-12-12 reboot every tab prompted again (user report). The same
+  test broke `construct-term.sh backend` in new tabs (summoning failed
+  there) and the session lookups in the `restart` and `tab-title`
+  extensions. All four now use `REX_BLOCK`, and ask
+  `rex block inspect --json` for the session when they need it.
+  Verified: a new pane ran `op inject` once and wrote the cache, and a
+  second new pane read the key from the cache. Confirm on the next
+  reboot: one prompt in total.
+- The app is `Rex.app` since 1.0, so `rex-new-window.sh` (Cmd+Shift+Enter)
+  never saw it running and opened no window. Fixed in `734afa2`.
