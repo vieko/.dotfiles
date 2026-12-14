@@ -14,7 +14,7 @@ REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/C
 APP_ID=com.superlogical.rex
 
 running=0
-/usr/bin/pgrep -qf 'Rex Beta.app/Contents/MacOS' && running=1
+/usr/bin/pgrep -qf '/Rex( Beta)?\.app/Contents/MacOS/' && running=1   # Rex.app since 1.0
 
 /usr/bin/open -b "$APP_ID"
 [[ $running -eq 1 && -x "$REX" ]] || exit 0
