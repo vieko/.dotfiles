@@ -35,7 +35,7 @@ Full layer map and collision audit: `docs/keybindings.md`, `keybind-audit.sh`.
 - `r` resize mode (`hjkl` 5%, `HJKL` 15%, `=` balance, Esc leaves). `=` balance outside the mode too.
 - `Space` / `Shift+Space` next / previous layout (even-h, even-v, main-h, main-v, tiled).
 - `f` float pane. `!` pane to new tab. `0` last tab. `s` / `w` session picker.
-- `[` Find (no copy mode yet). `:` command palette. `Y` copy pane directory.
+- `[` copy mode (vi; `v` select, `y` yank, `q` leaves). Find is `Cmd+F`. `:` command palette. `Y` copy pane directory.
 - `a` Activity: every agent and golem across sessions, blocked first (tmux's `a` was last window).
 - `g` Sigil console in a pane at the right of the tab; `g` again closes it.
 - Not ported: `.` swap with index, `d` detach, `C-s` / `C-r`.

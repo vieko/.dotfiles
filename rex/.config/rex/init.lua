@@ -6,8 +6,7 @@
 -- program in the pane; Rex gets Ctrl+A sequences only. Apply with
 -- `rex config reload`; check with `rex config check` and `rex keymap`.
 --
--- Not ported: tmux `[` copy mode (Rex has none yet; `[` opens Find),
--- `a` last window (Rex tracks no window history), `.` swap with index,
+-- Not ported: `a` last window (Rex tracks no window history), `.` swap with index,
 -- `d` detach, resurrect `C-s` / `C-r` (Rex restores layouts itself).
 
 local TERMINAL = "com.superlogical.terminal"
@@ -83,7 +82,9 @@ rex.bind("ctrl+a>space", "layout", { name = "next" })
 rex.bind("ctrl+a>shift+space", "layout", { name = "previous" })
 
 -- Find, palette, help
-rex.bind("ctrl+a>[", "client.find.open")
+-- `[` copy mode as in tmux (vi keys, v/V/C-v select, y yank, q leaves);
+-- Find stays on Rex's default Cmd+F.
+rex.bind("ctrl+a>[", "pane.copy_mode.enter")
 rex.bind("ctrl+a>shift+;", "client.palette.toggle") -- :
 rex.bind("ctrl+a>shift+/", "keys_card") -- ?
 -- Activity: every program across sessions and hosts, blocked first.

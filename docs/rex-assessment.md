@@ -404,3 +404,46 @@ Rules from now on:
   pi/.pi/agent/tests/tab-title.test.ts`; prompt eval against your own
   sessions: `pi/.pi/agent/tests/tab-title-eval.mts [title|focus|outcome]`.
 - Recheck the open items in a month (reminder `rex-open-items-recheck`).
+
+## Recheck 2026-12-14
+
+Changelog read to Mac 1.0.1-preview.2, Server & CLI 1.0.2-preview.3
+and iOS 1.0.2 (2026-12-11). Rex reached 1.0 on 2026-12-03; the app is
+now `/Applications/Rex.app` (1.0.1), and the server here runs
+1.0.2-preview.2.
+
+Shipped and acted on:
+
+- Keyboard copy mode (1558373508117958686, completed 2026-11-18, Mac
+  preview.32). `Ctrl+A [` now enters it, as in tmux; Find stays on
+  Rex's default `Cmd+F`. Rex's copy mode keys are vi by default
+  (`v`/`V`/`Ctrl+V` select, `y` or Enter yank, `/` search, `q` leaves)
+  and can be rebound with `copy/` bindings.
+
+Partly covered:
+
+- Server restart without killing processes (1565320686338052178): still
+  deferred, and a restart still ends every program. Program Resume
+  (OSC 7577) now brings back pi (our rule since 2026-12-03) and Claude
+  Code in their sessions. Golems and `pi -p` runs still die, so the rule
+  "a run that must survive a restart goes in tmux" stays, and tmux
+  stays installed. Rex's docs say pi reports for itself after 1.6.1,
+  but `rex config check` on 1.0.2-preview.2 still lists no built-in pi
+  rule, so keep ours.
+
+Still open (no change):
+
+- Settings in config files (1556737365475598464, accepted). Only the
+  Windows app has `config.ini`; the Mac app keeps font, theme and cursor
+  in its plist.
+- A CLI that lists built-in shortcuts (1562929722755649678 active,
+  1565309554022031464 deferred). `rex keymap` still shows only
+  `init.lua` unless given a client's request. The Mac Actions reference
+  page lists every default shortcut, which keybind-audit could read if
+  the CLI does not come.
+- Push notifications to iOS (1562899915489808545 accepted, 1566890849713918244
+  deferred). iOS 1.0 to 1.0.2 add no push, so the remind-at alert stays
+  a modal.
+- Scrollback in layout restore: server 1.0.0 still says scrollback is
+  not restored.
+- Public block plugins: nothing in the changelog.
