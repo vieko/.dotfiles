@@ -19,9 +19,10 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const ROOT = homedir();
-const SRC = join(ROOT, ".dotfiles/agents/.agents/verbs.json");
-const CLAUDE = join(ROOT, ".dotfiles/claude/.claude/settings.base.json");
+// DOTFILES points at another checkout, e.g. a worktree.
+const ROOT = process.env.DOTFILES ?? join(homedir(), ".dotfiles");
+const SRC = join(ROOT, "agents/.agents/verbs.json");
+const CLAUDE = join(ROOT, "claude/.claude/settings.base.json");
 
 const check = process.argv.includes("--check");
 

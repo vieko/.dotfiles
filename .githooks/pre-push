@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# pre-push: run .githooks/checks.sh before a push. Most dotfiles commits go
+# straight to main, where CI only reports after the fact.
+#
+# The pi typecheck runs only when the pushed commits touch pi config,
+# extensions, or the files it reads. `git push --no-verify` skips the hook.
+#
+# Install (once per clone; worktrees share it):
+#   ln -sfn ../../.githooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+
+root="$(git rev-parse --show-toplevel)"
+zero="0000000000000000000000000000000000000000"
+changed=""
+while read -r _lref lsha _rref rsha; do
+  [[ "$lsha" == "$zero" ]] && continue # branch delete
+  if [[ "$rsha" == "$zero" ]]; then
+    base="$(git merge-base "$lsha" origin/main 2>/dev/null)" || base=""
+  else
+    base="$rsha"
+  fi
+  if [[ -n "$base" ]]; then
+    changed+="$(git diff --name-only "$base" "$lsha" 2>/dev/null)"$'\n'
+  else
+    changed+="pi/"$'\n' # unknown range: check everything
+  fi
+done
+
+args=()
+grep -qE '^(pi/\.pi/agent/|scripts/\.scripts/(pi-typecheck|summon-familiar)\.sh)' <<<"$changed" && args+=(--typecheck)
+
+echo "pre-push: dotfiles checks ${args[*]:-}"
+exec "$root/.githooks/checks.sh" ${args[@]+"${args[@]}"}
