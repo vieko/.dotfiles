@@ -68,8 +68,11 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (event, ctx) => {
 		const input = (event.input ?? {}) as Record<string, unknown>;
-		const hit = checkToolCall(event.toolName, input, { inbox });
+		const hit = checkToolCall(event.toolName, input, { inbox, cwd: ctx.cwd });
 		if (!hit) return undefined;
+
+		// House rules name the right way; the agent can take it without the user.
+		if (hit.hint) return { block: true, reason: `destructive-guard (${hit.rule}): ${hit.reason}. ${hit.hint}` };
 
 		const tell = (why: string) => ({
 			block: true,
