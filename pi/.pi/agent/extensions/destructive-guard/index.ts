@@ -19,6 +19,10 @@
  * PI_APPROVAL_WAIT_MS (default 30 min). The flag also makes plain pushes and
  * PR creates and merges ask. Without the flag nothing changes.
  *
+ * Every hit appends a `guard` custom entry ({rule, tier, tool, outcome}; never
+ * in model context) so session-audit can count which rules fire and how they
+ * end: hint, blocked, no-ui, approved, declined, or inbox-<answer>.
+ *
  * Nested calls (bash inside codemode) reach tool_call too. It is an accident
  * guard, not a sandbox. `PI_DESTRUCTIVE_GUARD=off` turns it off.
  */
@@ -70,19 +74,23 @@ export default function (pi: ExtensionAPI) {
 		const input = (event.input ?? {}) as Record<string, unknown>;
 		const hit = checkToolCall(event.toolName, input, { inbox, cwd: ctx.cwd });
 		if (!hit) return undefined;
+		const log = (outcome: string) => pi.appendEntry("guard", { rule: hit.rule, tier: hit.tier, tool: event.toolName, outcome });
 
 		// House rules name the right way; the agent can take it without the user.
-		if (hit.hint) return { block: true, reason: `destructive-guard (${hit.rule}): ${hit.reason}. ${hit.hint}` };
+		if (hit.hint) {
+			log("hint");
+			return { block: true, reason: `destructive-guard (${hit.rule}): ${hit.reason}. ${hit.hint}` };
+		}
 
-		const tell = (why: string) => ({
-			block: true,
-			reason: `destructive-guard (${hit.rule}): ${hit.reason}. ${why} Do not retry it another way; ask the user.`,
-		});
+		const tell = (outcome: string, why: string) => {
+			log(outcome);
+			return { block: true, reason: `destructive-guard (${hit.rule}): ${hit.reason}. ${why} Do not retry it another way; ask the user.` };
+		};
 
-		if (hit.tier === "never") return tell("This command is never run by an agent here; the user runs it by hand.");
+		if (hit.tier === "never") return tell("blocked", "This command is never run by an agent here; the user runs it by hand.");
 
 		const via = askVia({ hasUI: ctx.hasUI, inbox });
-		if (via === "block") return tell("It needs the user's yes, and this session has no UI to ask.");
+		if (via === "block") return tell("no-ui", "It needs the user's yes, and this session has no UI to ask.");
 		if (via === "inbox") {
 			const head = headOf(ctx.cwd, input);
 			const req = request({
@@ -98,10 +106,11 @@ export default function (pi: ExtensionAPI) {
 			alert(req.id);
 			const answer = await waitFor(req.id, req.hash, { signal: ctx.signal });
 			if (answer === "approved") {
-				if (head && headOf(ctx.cwd, input) !== head) return tell(`Approval request ${req.id} was for commit ${head.slice(0, 12)}, and HEAD moved since.`);
+				if (head && headOf(ctx.cwd, input) !== head) return tell("inbox-stale", `Approval request ${req.id} was for commit ${head.slice(0, 12)}, and HEAD moved since.`);
+				log("inbox-approved");
 				return undefined;
 			}
-			return tell(`Approval request ${req.id} was ${answer}.`);
+			return tell(`inbox-${answer}`, `Approval request ${req.id} was ${answer}.`);
 		}
 
 		const ok = await ctx.ui.confirm(
@@ -109,6 +118,8 @@ export default function (pi: ExtensionAPI) {
 			`${hit.reason}\n\n  ${describe(input)}\n\nRun it? (no in ${CONFIRM_MS / 1000}s)`,
 			{ timeout: CONFIRM_MS },
 		);
-		return ok ? undefined : tell("The user declined or did not answer.");
+		if (!ok) return tell("declined", "The user declined or did not answer.");
+		log("approved");
+		return undefined;
 	});
 }

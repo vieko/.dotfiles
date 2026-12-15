@@ -44,6 +44,9 @@ const rows = [first, user("u2", "second prompt"), user("u3", "third prompt"), re
 	entry("r13", "custom_message", { customType: "pi-post", content: "Message from pi session worker:\nREPORT: test audit lane -- DONE.\nVerification: ledger parsed." }),
 	entry("s1", "custom", { customType: "sigil-map-run", data: { at: Date.parse("2026-10-10T16:00:00Z"), map: "fixture", model: "gateway/google/flash", cost: 0.004, input: 12000, output: 300, ms: 2000, ops: 3, applied: 2, rejected: ["bad id"] } }),
 	entry("s2", "custom", { customType: "sigil-map-run", data: { at: Date.parse("2026-10-10T16:05:00Z"), map: "fixture", error: "server unreachable" } }),
+	entry("g1", "custom", { customType: "guard", data: { rule: "generated-file", tier: "never", tool: "edit", outcome: "hint" } }),
+	entry("g2", "custom", { customType: "guard", data: { rule: "generated-file", tier: "never", tool: "bash", outcome: "hint" } }),
+	entry("g3", "custom", { customType: "guard", data: { rule: "git-force-push", tier: "confirm", tool: "bash", outcome: "declined" } }),
 	assistant("a1")];
 writeFileSync(join(sessionsDir, "2026-10-10T16-00-parent.jsonl"), rows.map(x => JSON.stringify(x)).join("\n"));
 // A fork inherits entries, but its sample must retain the original opener.
@@ -125,4 +128,15 @@ test("learning signals: corrections and skill trigger misses", () => {
 	assert.deepEqual(json.skillTriggers.map((t) => [t.skill, t.phrase, t.loaded]), [["demo", "run the demo", false], ["demo", "run the demo", true]]);
 	assert.match(r.stdout, /Corrections: 3 typed follow-up prompts .* Retries .*: 2\./);
 	assert.match(r.stdout, /Missed, by skill: demo=1 \("run the demo"\)/);
+});
+
+test("guard hits are counted by rule and outcome", () => {
+	const r = run();
+	assert.equal(r.status, 0, r.stderr);
+	const json = JSON.parse(r.jsonText);
+	assert.equal(json.guards.length, 3);
+	assert.deepEqual(json.guards.map((g) => g.repeat), [true, false, false]);
+	assert.match(r.stdout, /## Guard hits \(destructive-guard `guard` entries: 3\)/);
+	assert.match(r.stdout, /- generated-file: 2 hits in 1 dirs; hint=2; hit again later in the same file: 1/);
+	assert.match(r.stdout, /- git-force-push: 1 hits in 1 dirs; declined=1; hit again later in the same file: 0/);
 });

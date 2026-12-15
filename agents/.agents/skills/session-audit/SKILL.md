@@ -152,6 +152,16 @@ converges on pi-reported $ and the repricing note can be dropped.
      the session loaded that skill (a read of its `SKILL.md` or a
      `/skill:` expansion). A miss is a description problem or a phrase too
      generic to keep. Templates and briefs drop out on length.
+14. **Guard hits** (since 2026-12-15). destructive-guard appends a `guard`
+   custom entry per hit; the section lists hits by rule, outcome (`hint`,
+   `blocked`, `no-ui`, `approved`, `declined`, `inbox-*`) and how many
+   were followed by another hit of the same rule in that file. A house
+   rule (`hint`) hit again means the agent did not take the hint: fix the
+   hint text. A rule with zero hits for a month is a removal candidate.
+   When the Corrections list shows the same yes/no rule broken twice,
+   propose it as a CI step or a house rule (dotfiles `AGENTS.md`, "Rules
+   as checks"), not as more AGENTS.md text. Claude Code hits are not
+   logged.
 
 ## Optional Luna Decisions labels (after step 8)
 

@@ -26,18 +26,6 @@ jobs:
         with:
           node-version: 24
 
-      # The scripts address the repo as ~/.dotfiles.
-      - name: Link checkout to ~/.dotfiles
-        run: ln -sfn "$GITHUB_WORKSPACE" "$HOME/.dotfiles"
-
-      - name: Destructive-guard and extension unit tests
-        run: |
-          node --test pi/.pi/agent/extensions/destructive-guard/*.test.mjs
-          node --experimental-strip-types --test pi/.pi/agent/tests/tab-title.test.ts
-
-      - name: verbs.json and claude settings.base.json are in sync
-        run: node agents/.agents/scripts/sync-verbs.mjs --check
-
       - name: Install pi ${{ env.PI_VERSION }} where pi-typecheck.sh looks
         run: |
           dir="$HOME/.pi/agent/install/releases/$PI_VERSION"
@@ -46,5 +34,6 @@ jobs:
             "@earendil-works/pi-coding-agent@$PI_VERSION" typescript@5.9
           echo "TSC=$dir/node_modules/.bin/tsc" >>"$GITHUB_ENV"
 
-      - name: Typecheck extensions and gateway model ids
-        run: scripts/.scripts/pi-typecheck.sh "$PI_VERSION"
+      # The same script the pre-push hook runs.
+      - name: House-rule checks
+        run: .githooks/checks.sh --typecheck

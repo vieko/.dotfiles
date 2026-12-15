@@ -21,6 +21,8 @@
 # hosts/enabledModels*.json, summon-familiar.sh, anvil's aliases) that is
 # missing from the new catalog. Also prints the pi version each repo pins.
 #
+# DOTFILES (default ~/.dotfiles) points at another checkout, e.g. a worktree.
+#
 # Exit: 0 when every typecheck passes and no named id is missing, 1 otherwise.
 
 set -uo pipefail
@@ -32,7 +34,8 @@ nm="${releases}/${version}/node_modules"
 command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 2; }
 
 dev="${HOME}/dev"
-agentDir="${HOME}/.dotfiles/pi/.pi/agent"
+dotfiles="${DOTFILES:-${HOME}/.dotfiles}"
+agentDir="${dotfiles}/pi/.pi/agent"
 repos=()
 if [[ -n "${PI_TYPECHECK_REPOS:-}" ]]; then
   read -r -a repos <<<"$PI_TYPECHECK_REPOS"
@@ -148,7 +151,7 @@ fi
     jq -r --arg f "${f##*/}" '.[] | sub(":[a-z]+$"; "") | "\(.)\t\($f)"' "$f"
   done
   grep -oE '"(anthropic|openai|google|moonshotai|spacexai|zai|xai|deepseek|mistral|alibaba)/[^":]+' \
-    "${HOME}/.dotfiles/scripts/.scripts/summon-familiar.sh" | tr -d '"' | sed 's/$/\tsummon-familiar.sh/'
+    "${dotfiles}/scripts/.scripts/summon-familiar.sh" | tr -d '"' | sed 's/$/\tsummon-familiar.sh/'
   [[ -f "$dev/anvil/packages/core/src/node/model-resolver.ts" ]] &&
     grep -oE 'vercel-ai-gateway:[^"]+' "$dev/anvil/packages/core/src/node/model-resolver.ts" |
     sed 's/^vercel-ai-gateway://; s/$/\tanvil aliases/'

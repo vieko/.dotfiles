@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# checks.sh: the dotfiles house-rule checks. CI and the pre-push hook both
+# run this, so a rule added here runs in both places.
+#
+# Usage: .githooks/checks.sh [--typecheck]
+#
+#   always       destructive-guard, tab-title and session-audit unit tests;
+#                verbs.json in sync with the Claude settings.base.json
+#   --typecheck  also pi-typecheck.sh on this checkout's extensions only
+#                (no ~/dev repos), against PI_VERSION or `pi --version`
+#
+# Exit: 0 when every check passes, 1 otherwise.
+
+set -uo pipefail
+
+root="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+export DOTFILES="$root"
+cd "$root" || exit 1
+fail=0
+
+step() {
+  local label="$1"; shift
+  local out
+  if out="$("$@" 2>&1)"; then
+    echo "ok    $label"
+  else
+    fail=1
+    echo "FAIL  $label"
+    tail -25 <<<"$out" | sed 's/^/      /'
+  fi
+}
+
+step "destructive-guard tests" node --test pi/.pi/agent/extensions/destructive-guard/*.test.mjs
+step "tab-title tests" node --experimental-strip-types --test pi/.pi/agent/tests/tab-title.test.ts
+step "session-audit tests" node --test agents/.agents/skills/session-audit/scripts/*.test.mjs
+step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
+
+if [[ "${1:-}" == "--typecheck" ]]; then
+  version="${PI_VERSION:-$(pi --version 2>/dev/null)}"
+  if [[ -z "$version" ]]; then
+    echo "skip  pi typecheck (no pi and no PI_VERSION)"
+  else
+    # A blank repo list skips the ~/dev checkouts: they are not this push.
+    step "pi typecheck ($version)" env PI_TYPECHECK_REPOS=" " scripts/.scripts/pi-typecheck.sh "$version"
+  fi
+fi
+
+exit "$fail"
