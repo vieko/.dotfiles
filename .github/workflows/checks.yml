@@ -1,0 +1,50 @@
+# House rules as checks: rules that agents kept breaking in AGENTS.md run
+# here, so a PR that breaks one goes red instead of relying on memory.
+# Only hermetic checks: nothing here needs a Mac, secrets, or ~/dev repos.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # The pi release the extensions are typechecked against. /pi-update bumps
+  # it together with the local install.
+  PI_VERSION: "1.10.0"
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # The scripts address the repo as ~/.dotfiles.
+      - name: Link checkout to ~/.dotfiles
+        run: ln -sfn "$GITHUB_WORKSPACE" "$HOME/.dotfiles"
+
+      - name: Destructive-guard and extension unit tests
+        run: |
+          node --test pi/.pi/agent/extensions/destructive-guard/*.test.mjs
+          node --experimental-strip-types --test pi/.pi/agent/tests/tab-title.test.ts
+
+      - name: verbs.json and claude settings.base.json are in sync
+        run: node agents/.agents/scripts/sync-verbs.mjs --check
+
+      - name: Install pi ${{ env.PI_VERSION }} where pi-typecheck.sh looks
+        run: |
+          dir="$HOME/.pi/agent/install/releases/$PI_VERSION"
+          mkdir -p "$dir"
+          npm install --prefix "$dir" --no-audit --no-fund \
+            "@earendil-works/pi-coding-agent@$PI_VERSION" typescript@5.9
+          echo "TSC=$dir/node_modules/.bin/tsc" >>"$GITHUB_ENV"
+
+      - name: Typecheck extensions and gateway model ids
+        run: scripts/.scripts/pi-typecheck.sh "$PI_VERSION"

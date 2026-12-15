@@ -188,3 +188,51 @@ test("the inbox flag makes pushes and PR writes ask", () => {
 	assert.equal(checkCommand("gh pr view 12", inbox), null);
 	assert.equal(checkToolCall("bash", { command: "git push" }, inbox)?.rule, "inbox-write");
 });
+
+test("house rules block with a hint instead of asking", () => {
+	const home = process.env.HOME;
+	const hit = (c, o) => checkCommand(c, o);
+	const blocks = {
+		"npm i -g @vieko/anvil": "anvil-global-install",
+		"npm install --global @vieko/anvil@latest": "anvil-global-install",
+		"pnpm add -g @vieko/anvil": "anvil-global-install",
+		"yarn global add @vieko/anvil": "anvil-global-install",
+		"stow .": "stow-all",
+		"cd ~/.dotfiles && stow -v .": "stow-all",
+		"stow -t ~ *": "stow-all",
+		"jq '.x=1' ~/.pi/agent/settings.json > /tmp/s && mv /tmp/s ~/.pi/agent/settings.json": "generated-file",
+		"sed -i '' 's/a/b/' ~/.claude/settings.json": "generated-file",
+		"echo '{}' > $HOME/.pi/agent/settings.json": "generated-file",
+		"cat x | tee ~/.claude/settings.json": "generated-file",
+	};
+	for (const [c, want] of Object.entries(blocks)) {
+		const h = hit(c);
+		assert.equal(h?.rule, want, c);
+		assert.equal(h?.tier, "never", c);
+		assert.ok(h?.hint, c);
+	}
+	const ok = [
+		"npm i -g vercel",
+		"npm i @vieko/anvil",
+		"npx @vieko/anvil run",
+		"stow pi",
+		"stow -t / pi",
+		"stow -d ~/.dotfiles -t ~ bash git",
+		"cat ~/.pi/agent/settings.json",
+		"jq . ~/.claude/settings.json > /tmp/claude.json",
+		"pi/.pi/agent/setup-pi.sh",
+		"sed -n 1,5p ~/.claude/settings.json",
+		"echo '{}' > ~/dev/repo/.claude/settings.json",
+	];
+	for (const c of ok) assert.equal(rule(c), null, c);
+
+	assert.equal(checkToolCall("edit", { path: "~/.pi/agent/settings.json" })?.rule, "generated-file");
+	assert.equal(checkToolCall("Write", { file_path: `${home}/.claude/settings.json` })?.rule, "generated-file");
+	assert.equal(checkToolCall("edit", { path: "settings.json" }, { cwd: `${home}/.pi/agent` })?.rule, "generated-file");
+	assert.equal(checkToolCall("edit", { path: "claude/.claude/settings.json" }, { cwd: `${home}/.dotfiles` })?.rule, "generated-file");
+	assert.equal(checkCommand("sed -i 's/a/b/' settings.json", { cwd: `${home}/.pi/agent` })?.rule, "generated-file");
+	assert.equal(checkToolCall("edit", { path: "settings.json" }), null);
+	assert.equal(checkToolCall("edit", { path: "settings.json" }, { cwd: `${home}/dev/repo/.claude` }), null);
+	assert.equal(checkToolCall("edit", { path: "~/.pi/agent/settings.base.json" }), null);
+	assert.equal(checkToolCall("edit", { path: "~/.dotfiles/claude/.claude/settings.base.json" }), null);
+});

@@ -87,7 +87,7 @@ jq -n --arg nm "$nm" --argjson paths "$piPaths" --args '{
 }' "$agentDir"/extensions/*.ts >"$work/dotfiles.json"
 run "dotfiles extensions" "$work/dotfiles.json"
 
-for repo in "${repos[@]}"; do
+for repo in ${repos[@]+"${repos[@]}"}; do
   name="${repo#"$dev"/}"
   cfg="$work/$(tr '/' '-' <<<"$name").json"
   # A repo's own relative `paths` (anvil's @anvil/core) would be replaced, not
@@ -118,7 +118,7 @@ done
 
 echo
 echo "pi SDK each repo has installed (its own node_modules, else its parent's):"
-for repo in "${repos[@]}"; do
+for repo in ${repos[@]+"${repos[@]}"}; do
   v="-"
   for d in "$repo" "$(dirname "$repo")"; do
     f="$d/node_modules/@earendil-works/pi-coding-agent/package.json"

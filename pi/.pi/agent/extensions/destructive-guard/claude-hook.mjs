@@ -22,11 +22,12 @@ process.stdin.on("data", (d) => {
 });
 process.stdin.on("end", () => {
 	try {
-		const { tool_name, tool_input } = JSON.parse(raw);
-		const hit = checkToolCall(tool_name, tool_input ?? {});
+		const { tool_name, tool_input, cwd } = JSON.parse(raw);
+		const hit = checkToolCall(tool_name, tool_input ?? {}, { cwd });
 		if (!hit) process.exit(0);
 		const never = hit.tier === "never";
-		const reason = `destructive-guard (${hit.rule}): ${hit.reason}.${never ? " Never run by an agent here; the user runs it by hand." : ""}`;
+		const tail = hit.hint ? ` ${hit.hint}` : never ? " Never run by an agent here; the user runs it by hand." : "";
+		const reason = `destructive-guard (${hit.rule}): ${hit.reason}.${tail}`;
 		process.stdout.write(
 			JSON.stringify({
 				hookSpecificOutput: {

@@ -59,6 +59,10 @@ diff <(jq -S 'del(.lastChangelogVersion,.extensionChangelogVersions,.enabledMode
 
 Report differences and whether `setup-pi.sh` would revert something wanted.
 
+**CI pin.** `PI_VERSION` in `~/.dotfiles/.github/workflows/checks.yml` is
+the release CI typechecks the extensions against. When it differs from
+`pi --version`, include "bump the CI pin" in the update bucket.
+
 **Other tools.** When an item depends on another program (a terminal
 protocol, Rex, an MCP server), check the installed version and its live
 state (`rex version`, `rex config check`), not only its docs: Rex's docs

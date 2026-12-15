@@ -50,6 +50,11 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
   (/model, /effort, "always allow", `rex skill setup`) are carried over
   and listed on each run; promote them into a tracked file, or drop them
   with `--reset`.
+- **Rules as checks.** CI (`.github/workflows/checks.yml`) runs the
+  destructive-guard tests, the verbs sync check, and the extension
+  typecheck. When agents keep breaking a yes/no rule written here, make it
+  a CI step or a destructive-guard house rule (a `never` hit with a
+  `hint`), not a louder sentence.
 - **`opencode/`** is a bounded trial, not a Summoner runtime. Keep it as
   maintained config unless it earns a standing weekly role.
 
