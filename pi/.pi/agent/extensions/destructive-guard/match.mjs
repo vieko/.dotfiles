@@ -385,16 +385,20 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	return best;
 }
 
+/** fx tool names, mapped to the Pi names below. */
+const FX_TOOLS = { shell: "bash", edit_file: "edit", write_file: "write", read_file: "read", grep_files: "grep" };
+
 /**
  * Check a tool call by tool name. Names are lowercased so Pi (`bash`, `read`)
- * and Claude Code (`Bash`, `Read`) share one switch.
+ * and Claude Code (`Bash`, `Read`) share one switch; fx names map through FX_TOOLS.
  * @param {string} tool
  * @param {Record<string, unknown>} input
  * @param {Opts} [opts]   cwd resolves relative paths for the generated-file rule
  * @returns {Hit | null}
  */
 export function checkToolCall(tool, input, opts = {}) {
-	const t = String(tool).toLowerCase();
+	const lower = String(tool).toLowerCase();
+	const t = FX_TOOLS[lower] ?? lower;
 	if (t === "bash") return checkCommand(String(input?.command ?? ""), opts);
 	const path = String(input?.path ?? input?.file_path ?? "");
 	if (!path) return null;

@@ -1,6 +1,6 @@
 # Agent-related packages: reference
 
-Detail for the `pi/`, `agents/`, `claude/`, and `opencode/` packages. The
+Detail for the `pi/`, `agents/`, `claude/`, `fx/`, and `opencode/` packages. The
 operative rules live in `AGENTS.md`; read this file when you change one of
 these packages, bootstrap a machine, or need to know why something is laid
 out the way it is. Moved out of `AGENTS.md` on 2026-10-11 so the per-session
@@ -285,6 +285,10 @@ auto-discovered anyway). Skills, `AGENTS.md`, and `.opencode/` project dirs
 follow the same conventions as Pi; OpenCode reads `~/.agents/skills` and
 `~/.claude/skills` natively.
 
+Status (2026-12-15): the trial ended with no standing role (no use after
+2026-09-26); this package stays as maintained config, and fx (below) took the
+trial slot. The rest of this section is the trial record.
+
 Status (2026-09-26): OpenCode is a **bounded trial**, not a Summoner runtime.
 Use it for fresh-start, single-sitting work (cross-family second reads,
 one-shot reviews, `opencode run` in scripts, harness A/Bs against Pi); Pi
@@ -300,3 +304,48 @@ trigger: OpenCode earns a standing weekly role. Build the pi-post
 bridge if so; skip pi-prose. If the trial shows nothing Pi
 lacks, keep this package as maintained config and stop.
 
+## `fx/`
+
+[fx](https://github.com/vercel-labs/fx) is Vercel Labs' native coding agent
+(Zig, one binary in `~/.local/bin`, `fx upgrade` to update). Stow it with
+`stow fx`, then run `~/.fx/setup-fx.sh` once per machine. Assessment that
+led to the trial: `~/scratch/fx-harness-assessment.md` (ephemeral).
+
+Tracked in `fx/.fx/`:
+
+- `AGENTS.md`: a relative link to `pi/.pi/agent/AGENTS.md`, as for
+  OpenCode. fx allows a link here only for `~/.fx/AGENTS.md`.
+- `hooks.json`: a `PreToolUse` hook that runs the destructive guard's
+  `claude-hook.mjs`. fx hooks use Claude Code's JSON, but fx's tool names
+  (`shell`, `edit_file`, `write_file`, `read_file`, `grep_files`) map to
+  the Pi names in `match.mjs`. Hooks are experimental and off by default,
+  and fx runs a personal hook file only after `fx hook trust`; a change to
+  the file stops its hooks until the next trust. `fx hook log` shows
+  decisions. Without the hook, fx's `auto` mode lets force-pushes, deploys
+  and migrations run: its model reviewer looks only for prompt injection
+  and harm to the machine.
+- `setup-fx.sh`: turns on `experimental.hooks`, trusts the hook file (from
+  a temp folder, because `fx hook trust` also trusts the current folder and
+  refuses `~/.fx`), and adds the `linear`, `superlogical` and (where
+  `~/dev/sigil` exists) `sigil` MCP servers. Sign in once with
+  `fx mcp login linear` and `fx mcp login superlogical`.
+
+Not tracked: `settings.json` and `mcp.json` (fx writes both at runtime;
+Pi's `mcp.json` keys differ), `sessions/`, `hooks-trust.json`, login
+files. Do not put links in `~/.fx/skills/`: fx ignores them by design. fx
+reads `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` itself.
+
+Known gaps: fx ignores `disable-model-invocation`, so manual-only skills
+appear in its skill menu; the menu shows only the first sentence of a
+description (up to 100 bytes); `terminal-browser` has a Claude and a Codex
+copy with different descriptions, so `$terminal-browser` loads neither.
+There is no pi-post, remind, counsel, redact or prose contract, and
+session-audit does not read `~/.fx/sessions`.
+
+Status (2026-12-15): **bounded trial**, not a Summoner runtime, with the
+same role OpenCode had: fresh-start single-sitting work, `fx ask --json`
+in scripts, cross-family second reads, and dogfooding a Vercel harness.
+Exit: if by 2027-01-31 fx has no standing weekly use, keep the package as
+maintained config and stop. If it earns one, the first builds are a
+UserPromptSubmit hook for the prose contract and sigil board context, and
+fx sessions in session-audit.

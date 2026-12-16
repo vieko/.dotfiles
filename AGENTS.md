@@ -20,7 +20,7 @@ Primary packages by platform. The repo also holds many smaller single-purpose
 packages not listed here (e.g. `aws`, `gh`, `gnupg`, `cargo`, `zed`, `picom`,
 `tofi`, GTK/Qt theming); stow what you need.
 
-**Cross-platform packages:** bash, git, kitty, ghostty, tmux, nvim, starship, bat, btop, lazygit, yazi, assets, claude, pi, opencode, agents, slack
+**Cross-platform packages:** bash, git, kitty, ghostty, tmux, nvim, starship, bat, btop, lazygit, yazi, assets, claude, pi, opencode, fx, agents, slack
 **macOS-only:** macos, macos-keyboard, aerospace, sketchybar, karabiner, rex (trial; see `docs/rex-assessment.md`)
 **Linux-only:** hypr, waybar, dunst, fuzzel, mako, rofi, sway, i3, polybar, ptyxis (run `ptyxis/setup-ptyxis.sh` once after stowing), rex-server (Rex host over Tailscale; see `docs/rex-assessment.md`)
 
@@ -59,8 +59,14 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
   written here, make it a check there or a destructive-guard house rule
   (a `never` hit with a `hint`), not a louder sentence. Guard hits show
   up in the weekly session-audit.
-- **`opencode/`** is a bounded trial, not a Summoner runtime. Keep it as
-  maintained config unless it earns a standing weekly role.
+- **`fx/`** (Vercel's fx harness) is a bounded trial, not a Summoner
+  runtime. It tracks `~/.fx/AGENTS.md` (a link to the Pi one),
+  `hooks.json` (the destructive guard) and `setup-fx.sh`; fx writes
+  `settings.json` and `mcp.json` at runtime, so the script sets them. Rerun
+  `~/.fx/setup-fx.sh` after a change to `hooks.json`: fx stops a changed
+  hook until it is trusted again.
+- **`opencode/`** is maintained config only; its trial ended 2026-12-15
+  with no standing role, and fx took the trial slot.
 
 ### OS Detection Pattern
 

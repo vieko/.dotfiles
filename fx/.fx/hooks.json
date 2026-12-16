@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(shell|edit_file|write_file|read_file|grep_files)$",
+        "hooks": [
+          {
+            "id": "destructive-guard",
+            "type": "command",
+            "command": "f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; [ -f \"$f\" ] && node \"$f\" || true"
+          }
+        ]
+      }
+    ]
+  }
+}

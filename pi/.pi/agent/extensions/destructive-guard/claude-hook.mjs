@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Claude Code PreToolUse hook for the destructive guard (rules in match.mjs).
+ * Claude Code and fx PreToolUse hook for the destructive guard (rules in
+ * match.mjs). fx sends the same JSON with its own tool names (`shell`, …).
  * Prefix deny rules in settings.json miss argument order (`git push origin x
  * --force`); this hook uses the same matcher as the Pi extension.
  *

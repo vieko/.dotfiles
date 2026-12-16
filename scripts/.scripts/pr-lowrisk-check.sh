@@ -38,7 +38,7 @@ repoArgs=()
 json="$(gh pr view "$pr" "${repoArgs[@]}" --json number,url,state,isDraft,additions,deletions,files,statusCheckRollup)"
 
 # Paths that look like docs but change agent or build behavior.
-denyRe='(^|/)(AGENTS|CLAUDE|GEMINI|PHYREXIA|CHAOS)\.md$|(^|/)SKILL\.md$|(^|/)\.(agents|claude|pi|codex|cursor|opencode|github|bonfire)/|(^|/)(skills|prompts|specs?|contracts?|migrations?|drizzle|hooks)/|spec|settings[^/]*\.json$|(^|/)package\.json$|lock(file)?|\.lock$|(^|/)\.env|secret|vercel\.json$|turbo\.json$'
+denyRe='(^|/)(AGENTS|CLAUDE|GEMINI|PHYREXIA|CHAOS)\.md$|(^|/)SKILL\.md$|(^|/)\.(agents|claude|pi|codex|cursor|opencode|fx|github|bonfire)/|(^|/)(skills|prompts|specs?|contracts?|migrations?|drizzle|hooks)/|spec|settings[^/]*\.json$|(^|/)package\.json$|lock(file)?|\.lock$|(^|/)\.env|secret|vercel\.json$|turbo\.json$'
 allowRe='\.(md|mdx|txt)$|(^|/)(docs|content)/'
 
 reasons=()
