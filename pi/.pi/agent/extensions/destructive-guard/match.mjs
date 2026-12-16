@@ -385,6 +385,23 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	return best;
 }
 
+/**
+ * Slack MCP server (`mcp__slack__*`, as the signed-in person). Reads, searches
+ * and drafts pass; any other tool posts or changes Slack as the user, so it
+ * asks. The one exception: a thread reply (`thread_ts` set) in a channel listed
+ * here, which is how PR one-liners reach the gtm daily PR thread.
+ */
+const SLACK_REPLY_CHANNELS = new Set([]);
+const SLACK_READ = /^slack_(read|search|get|list)_|_draft$/;
+
+function checkSlack(tool, input) {
+	const name = tool.slice("mcp__slack__".length).replace(/_[0-9a-f]{6,}$/, "");
+	if (SLACK_READ.test(name)) return null;
+	const channel = String(input?.channel_id ?? input?.channel ?? "");
+	if (name === "slack_send_message" && input?.thread_ts && SLACK_REPLY_CHANNELS.has(channel)) return null;
+	return { tier: "confirm", rule: "slack-write", reason: `${name} acts in Slack as you${channel ? ` (channel ${channel})` : ""}` };
+}
+
 /** fx tool names, mapped to the Pi names below. */
 const FX_TOOLS = { shell: "bash", edit_file: "edit", write_file: "write", read_file: "read", grep_files: "grep" };
 
@@ -398,6 +415,7 @@ const FX_TOOLS = { shell: "bash", edit_file: "edit", write_file: "write", read_f
  */
 export function checkToolCall(tool, input, opts = {}) {
 	const lower = String(tool).toLowerCase();
+	if (lower.startsWith("mcp__slack__")) return checkSlack(lower, input);
 	const t = FX_TOOLS[lower] ?? lower;
 	if (t === "bash") return checkCommand(String(input?.command ?? ""), opts);
 	const path = String(input?.path ?? input?.file_path ?? "");

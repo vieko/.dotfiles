@@ -28,5 +28,9 @@ done
 args=()
 grep -qE '^(pi/\.pi/agent/|scripts/\.scripts/(pi-typecheck|summon-familiar)\.sh)' <<<"$changed" && args+=(--typecheck)
 
+# Git exports GIT_DIR to hooks in a linked worktree; unset it so tests that
+# run git in other directories (tab-title in /tmp) see no repo there.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+
 echo "pre-push: dotfiles checks ${args[*]:-}"
 exec "$root/.githooks/checks.sh" ${args[@]+"${args[@]}"}
