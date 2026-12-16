@@ -17,7 +17,7 @@ Add this to `~/.pi/agent/mcp.json` under `mcpServers`:
   "oauth": {
     "clientId": "12364000946.12917726048386",
     "callbackUrl": "http://localhost:3119/callback",
-    "scope": "chat:write channels:history channels:read search:read.public users:read"
+    "scope": "chat:write channels:history channels:read users:read"
   }
 }
 ```
@@ -27,14 +27,17 @@ public, like fx's; the redirect must be exactly `http://localhost:3119/callback`
 
 ## Scopes
 
-The `scope` above reads and searches public channels and posts. Slack's
+The `scope` above posts, reads public channels, and looks up users. Slack's
 server lists every scope it knows, so `scope` must be set: without it the
 sign-in asks for scopes the app does not have and Slack refuses it. Add
 only what you use, from the app's set:
 
 `channels:write emoji:read files:write groups:history groups:read
-im:history im:read mpim:history mpim:read search:read.im search:read.mpim
-search:read.private search:read.users`
+im:history im:read mpim:history mpim:read`
+
+The app has no `search:read.*` scopes: Vercel's Slack review puts them on a
+deny list that needs Security sign-off, so Slack's search tools do not work
+through this app. Read a channel's history instead.
 
 After changing `scope`, run `pi mcp login slack` again.
 
@@ -52,7 +55,8 @@ After changing `scope`, run `pi mcp login slack` again.
 ## The app
 
 Internal app "Pi", client ID `12364000946.12917726048386`, owner Vieko
-Franetovic. Manifest: user scopes as listed above plus the default five,
+Franetovic. Manifest: the 13 user scopes listed above (default four plus the optional ones),
+`is_mcp_enabled: true` (Agents > Slack MCP Server),
 `pkce_enabled: true`, `token_rotation_enabled: true`, redirect
 `http://localhost:3119/callback`, no bot user. Workspace admins approve it
 through the normal Slack app approval.
