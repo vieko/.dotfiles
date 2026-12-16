@@ -243,3 +243,16 @@ test("house rules block with a hint instead of asking", () => {
 	assert.equal(checkToolCall("edit", { path: "~/.pi/agent/settings.base.json" }), null);
 	assert.equal(checkToolCall("edit", { path: "~/.dotfiles/claude/.claude/settings.base.json" }), null);
 });
+
+test("slack MCP writes ask; reads, drafts and nothing else pass", () => {
+	const slack = (tool, input = {}) => checkToolCall(tool, input)?.rule ?? null;
+	assert.equal(slack("mcp__slack__slack_search_public", { query: "x" }), null);
+	assert.equal(slack("mcp__slack__slack_read_thread", { channel_id: "C1", message_ts: "1" }), null);
+	assert.equal(slack("mcp__slack__slack_send_message_draft", { channel_id: "C1", message: "x" }), null);
+	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C1", message: "x" }), "slack-write");
+	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C1", thread_ts: "1.2", message: "x" }), "slack-write");
+	assert.equal(slack("mcp__slack__slack_schedule_message", { channel_id: "C1" }), "slack-write");
+	assert.equal(slack("mcp__slack__slack_add_reaction", {}), "slack-write");
+	assert.equal(checkToolCall("mcp__slack__slack_send_message", {})?.tier, "confirm");
+	assert.equal(slack("mcp__linear__save_issue", {}), null);
+});
