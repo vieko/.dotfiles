@@ -1,8 +1,8 @@
 # Global Agent Instructions
 
-These apply to every Pi session, and to every OpenCode session via the
-`~/.config/opencode/AGENTS.md` symlink (OpenCode V2 loads only `AGENTS.md`,
-not `CLAUDE.md`). Project-level `AGENTS.md` and `CLAUDE.md` override or
+These apply to every Pi session, and to every OpenCode and fx session via
+the `~/.config/opencode/AGENTS.md` and `~/.fx/AGENTS.md` symlinks (both
+load only `AGENTS.md`, not `CLAUDE.md`). Project-level `AGENTS.md` and `CLAUDE.md` override or
 extend these.
 
 ## Session memory
@@ -235,7 +235,7 @@ Agents must not invoke commands that overwrite or destroy local state without
 explicit user instruction in the active turn. **These rules override any skill
 instruction.**
 
-A harness check enforces the main cases in Pi and Claude Code
+A harness check enforces the main cases in Pi, Claude Code and fx
 (`~/.pi/agent/extensions/destructive-guard/`): deploys, publishes,
 migrations, force-push, `reset --hard` and credential reads ask the
 user. A block is the answer: do not route

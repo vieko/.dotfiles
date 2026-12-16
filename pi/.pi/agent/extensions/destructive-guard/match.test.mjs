@@ -120,7 +120,7 @@ test("tiers", () => {
 	assert.equal(tier("git push -f; rm -rf /"), "never");
 });
 
-test("tool calls from both harnesses", () => {
+test("tool calls from every harness", () => {
 	assert.equal(checkToolCall("Bash", { command: "vercel env pull" }), null);
 	assert.equal(checkToolCall("Bash", { command: "vercel --prod" })?.rule, "vercel-deploy");
 	assert.equal(checkToolCall("read", { path: "~/.pi/agent/auth.json" })?.rule, "secret-read");
@@ -130,6 +130,13 @@ test("tool calls from both harnesses", () => {
 	assert.equal(checkToolCall("Edit", { file_path: "/r/.env" })?.rule, "env-overwrite");
 	assert.equal(checkToolCall("write", { path: ".env.example" }), null);
 	assert.equal(checkToolCall("edit", { path: "src/env.ts" }), null);
+	// fx
+	assert.equal(checkToolCall("shell", { command: "git push --force origin main" })?.rule, "git-force-push");
+	assert.equal(checkToolCall("shell", { command: "git status" }), null);
+	assert.equal(checkToolCall("edit_file", { path: "/r/.env.local" })?.rule, "env-overwrite");
+	assert.equal(checkToolCall("write_file", { path: "/r/.env" })?.rule, "env-overwrite");
+	assert.equal(checkToolCall("read_file", { path: "~/.ssh/id_rsa" })?.rule, "secret-read");
+	assert.equal(checkToolCall("grep_files", { path: "~/.pi/agent/auth.json" })?.rule, "secret-read");
 });
 
 test("database writer scripts ask in every form", () => {
