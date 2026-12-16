@@ -29,15 +29,13 @@ public, like fx's; the redirect must be exactly `http://localhost:3119/callback`
 
 The `scope` above posts, reads public channels, and looks up users. Slack's
 server lists every scope it knows, so `scope` must be set: without it the
-sign-in asks for scopes the app does not have and Slack refuses it. Add
-only what you use, from the app's set:
+sign-in asks for scopes the app does not have and Slack refuses it.
 
-`channels:write emoji:read files:write groups:history groups:read
-im:history im:read mpim:history mpim:read`
-
-The app has no `search:read.*` scopes: Vercel's Slack review puts them on a
-deny list that needs Security sign-off, so Slack's search tools do not work
-through this app. Read a channel's history instead.
+These four are all the app has, to keep Vercel's Slack security review
+small. Private channels, DMs, files and the rest need the scope added to
+the app and a new review; ask the app owner. `search:read.*` scopes are on
+Vercel's deny list, so Slack's search tools do not work through this app;
+read a channel's history instead.
 
 After changing `scope`, run `pi mcp login slack` again.
 
@@ -55,8 +53,9 @@ After changing `scope`, run `pi mcp login slack` again.
 ## The app
 
 Internal app "Pi", client ID `12364000946.12917726048386`, owner Vieko
-Franetovic. Manifest: the 13 user scopes listed above (default four plus the optional ones),
+Franetovic. Manifest: the four user scopes above,
 `is_mcp_enabled: true` (Agents > Slack MCP Server),
 `pkce_enabled: true`, `token_rotation_enabled: true`, redirect
 `http://localhost:3119/callback`, no bot user. Workspace admins approve it
-through the normal Slack app approval.
+through the normal Slack app approval; `is_mcp_enabled` also needs
+Security sign-off.
