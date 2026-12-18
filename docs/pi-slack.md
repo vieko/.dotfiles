@@ -39,6 +39,14 @@ read a channel's history instead.
 
 After changing `scope`, run `pi mcp login slack` again.
 
+## Model provider
+
+Slack text that Pi reads goes into the model's context, so it goes to
+your model provider. Use Vercel AI Gateway (`defaultProvider:
+"vercel-ai-gateway"`) with your own Vercel key, so Slack content reaches
+only the providers behind the Gateway under Vercel's agreements. Do not
+use Pi with Slack through a personal provider account.
+
 ## Good to know
 
 - Sign-in lasts 30 days (PKCE refresh tokens expire), then Pi says Slack
