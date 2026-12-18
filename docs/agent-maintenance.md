@@ -335,8 +335,26 @@ Learned on GTMENG-3352 (2026-09-17). Both cost a wasted dispatch.
 
 ## Sandbox golem lane
 
-The sandbox lane is an opt-in handoff from `summon-golem.sh --sandbox`; the
-ordinary local golem path remains the default. It runs the controller in
+The sandbox lane is the default of `summon-golem.sh` since dotfiles#73
+(2026-12-17). The wrapper calls `scripts/sandbox/golem-request.mjs` with the
+anvil arguments it got; that script writes the controller's request (below)
+or names the reason the run goes to the Mac instead. Reasons: no `--verify`
+gate (anvil detects a gate only on the Mac), a flag the controller does not
+pass on (`--effort`, `--link`, `--no-install`, `--no-baseline`,
+`--gate-crash-pattern`, `-q`), a private repo outside `vercel/*`, a
+`vercel/*` repo not in `ANVIL_SANDBOX_GH_STS_REPOS` (default `vercel/gtm`),
+uncommitted tracked changes, `-n` above 5, a gate with a host path, or a
+`--contract` that no gate refers to at `.anvil-input/<name>` (the controller
+seeds contracts there, not at their repo path). The wrapper prints the
+lane, and `~/scratch/logs/summons.log` gets `lane=` (plus `why=` for a
+fallback) on the dispatch line and a `kind=golem-result ... lane= exit=
+passed=` line on every exit. `--sandbox` refuses instead of falling back;
+`--local` skips the sandbox. Generated requests set `rebuildSnapshot: true`
+(a repo with no exact or near snapshot gets one built on first use),
+`vcpus` from `ANVIL_SANDBOX_VCPUS` (default 4) and `timeoutMs` from
+`ANVIL_SANDBOX_TIMEOUT_MS` (default 2 hours). The controller still refuses
+some runs after dispatch starts (an exit 4 before any sandbox spend); the
+ping quotes why, and the summoner reruns with `--local`. It runs the controller in
 `scripts/sandbox/anvil-sandbox.mjs`, not anvil-side orchestration. This lane is
 live since the GTMENG-4177 replay of 2026-11-09 (ledger on anvil#59), and went
 per-repo in anvil#63: snapshots are built and selected per repository (by
@@ -349,6 +367,7 @@ a Vercel project. Tests run with `npm test` in `scripts/sandbox` (after
 `npm install` there) or `node --test scripts/sandbox/anvil-sandbox.test.mjs
 scripts/sandbox/snapshot-registry.test.mjs scripts/sandbox/snapshot-toolchain.test.mjs`;
 a bare directory argument is a module path on Node 24, not a glob.
+`golem-request.test.mjs` has no dependencies and runs in `.githooks/checks.sh`.
 
 ### Required configuration and request
 
@@ -361,7 +380,7 @@ request's `snapshotId` are optional (anvil#63): when the request sets
 pre-check below runs as before; when it is absent, the pre-check is the
 selection -- the controller picks the newest registered snapshot for the
 request's repo slug and fork lockfile hash itself. In `--sandbox` mode the
-generated runner sources `~/private/lanes/sandbox-golem.env` (override the
+generated runner (and the request builder) source `~/private/lanes/sandbox-golem.env` (override the
 path with `ANVIL_SANDBOX_LANE_ENV` at summon time) before any `-e` export,
 so the team and project ids no longer need `-e`; a missing file is skipped.
 The two credentials come from the login shell that executes the runner (the
@@ -392,8 +411,9 @@ policy id is `vieko-constructs-development`; it is tracked in
 vercel/infra #42514. Do not retry a 403 or otherwise repeat a policy denial:
 repeated denials have no decay and can ban the source IP.
 
-Prepare a request JSON file and point `ANVIL_SANDBOX_REQUEST` at it before
-running `summon-golem.sh --sandbox`. It contains only the controller's
+`golem-request.mjs` writes the request under
+`~/scratch/logs/golem-<name>-<ts>.request/`. To write one by hand instead,
+point `ANVIL_SANDBOX_REQUEST` at it before running `summon-golem.sh`. It contains only the controller's
 allowlisted inputs: `repoUrl`, `forkSha` (40-hex commit), `specPath` (relative
 to the request file), `gate` (non-empty commands), `scopes`, `contracts`
 (relative request-local files), `model`, optional `ghStsPolicy` (safe policy

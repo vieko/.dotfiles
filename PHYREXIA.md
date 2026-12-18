@@ -35,11 +35,15 @@ the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
   scoped gates, 2 on repo-wide gates (3 with Chrome closed). Use
   `turbo run ... --concurrency=4` when a wide gate is unavoidable. Each
   member's diff gets its own review.
-- **Sandbox lane**: `summon-golem.sh --sandbox` runs a golem on a Vercel
+- **Sandbox lane**: `summon-golem.sh` runs a golem on a Vercel
   Sandbox (project `vieko-constructs`, team
   `vercel-internal-playground`), with no secret in the VM. It is the way
   past the 6-golem ceiling, and the default lane from 2026-11-27 (the
-  user's direction: sandboxes almost always). Spend needs no approval
+  user's direction: sandboxes almost always); since #73 the script
+  makes it the default too. Give every golem a `--verify` gate: without
+  one, or for a run the sandbox cannot take (private non-vercel repo,
+  dirty checkout, `--effort`/`--link`), the golem runs here and the
+  script prints why. `--local` asks for the Mac on purpose. Spend needs no approval
   per dispatch or snapshot build: the budget is $10K a month for models
   and compute together, and a 4 vCPU / 8 GB sandbox costs about $0.70
   an hour at full CPU. Controller and setup:
