@@ -402,6 +402,30 @@ function checkSlack(tool, input) {
 	return { tier: "confirm", rule: "slack-write", reason: `${name} acts in Slack as you${channel ? ` (channel ${channel})` : ""}` };
 }
 
+/**
+ * Kit (`mcp__kit__execute`) runs a script that can call Slack as the user
+ * through Kit's Slack app, outside the slack-write check above. Slack posts
+ * use one route, the Pi Slack app, so a script that calls any Slack tool other
+ * than a read or a draft is sent there.
+ */
+const KIT_SLACK_CALL = /\bslack\s*\.\s*([a-z][a-z0-9_]*)\s*\(/gi;
+const KIT_SLACK_READ = /^(search_|conversations_(replies|history|info|list|members)$|users_|assistant_search|slack_search|slack_read|files_read|files_info$|team_info$|emoji_list$|chat_scheduledmessages_list$)|_draft$/;
+
+function checkKit(input) {
+	const script = String(input?.script ?? "");
+	for (const m of script.matchAll(KIT_SLACK_CALL)) {
+		const name = m[1].toLowerCase();
+		if (KIT_SLACK_READ.test(name)) continue;
+		return {
+			tier: "never",
+			rule: "kit-slack-write",
+			reason: `the Kit script calls slack.${m[1]}, which acts in Slack as you outside the Pi Slack app`,
+			hint: "Post through the Pi Slack app (the mcp__slack__ tools, e.g. slack_send_message); the guard asks the user there.",
+		};
+	}
+	return null;
+}
+
 /** fx tool names, mapped to the Pi names below. */
 const FX_TOOLS = { shell: "bash", edit_file: "edit", write_file: "write", read_file: "read", grep_files: "grep" };
 
@@ -416,6 +440,7 @@ const FX_TOOLS = { shell: "bash", edit_file: "edit", write_file: "write", read_f
 export function checkToolCall(tool, input, opts = {}) {
 	const lower = String(tool).toLowerCase();
 	if (lower.startsWith("mcp__slack__")) return checkSlack(lower, input);
+	if (lower === "mcp__kit__execute") return checkKit(input);
 	const t = FX_TOOLS[lower] ?? lower;
 	if (t === "bash") return checkCommand(String(input?.command ?? ""), opts);
 	const path = String(input?.path ?? input?.file_path ?? "");

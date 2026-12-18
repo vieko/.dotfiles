@@ -256,3 +256,18 @@ test("slack MCP writes ask; reads, drafts and nothing else pass", () => {
 	assert.equal(checkToolCall("mcp__slack__slack_send_message", {})?.tier, "confirm");
 	assert.equal(slack("mcp__linear__save_issue", {}), null);
 });
+
+test("kit scripts that write to slack go to the pi slack app; reads and drafts pass", () => {
+	const kit = (script) => checkToolCall("mcp__kit__execute", { script });
+	assert.equal(kit("return await slack.search_messages({ query: 'x' })"), null);
+	assert.equal(kit("await slack.conversations_replies({ channel: 'C1', ts: 1 })"), null);
+	assert.equal(kit("await slack.slack_send_message_draft({ channel_id: 'C1', message: 'x' })"), null);
+	assert.equal(kit("await semrush.domain_overview({ domain: 'vercel.com' })"), null);
+	assert.equal(checkToolCall("mcp__kit__execute", { run: "abc" }), null);
+	const post = kit("const r = await slack.search_messages({ query: 'x' });\nawait slack . chat_postMessage({ channel: 'C1', text: 'hi' })");
+	assert.equal(post?.rule, "kit-slack-write");
+	assert.equal(post?.tier, "never");
+	assert.ok(post?.hint);
+	assert.equal(kit("await slack.reactions_add({})")?.rule, "kit-slack-write");
+	assert.equal(kit("await slack.conversations_create({ name: 'x' })")?.rule, "kit-slack-write");
+});
