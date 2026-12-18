@@ -276,8 +276,9 @@ Rules:
   binding, every message gets the no-authority stamp.
 - **Run a batch of issues from one flat coordinator.** One session does
   scout gather, spec plus gate, `summon-golem.sh`, review on the ping,
-  re-commit and a PR body with `LEDE_PLACEHOLDER`, then gives the user one
-  batch (ledes, open, decisions, merge when green). Notes:
+  re-commit and a PR body that opens with `## Author's prompt` (the user's
+  own words, per the repo's AGENTS.md; no lede placeholder), then gives the
+  user one batch (open, decisions, merge when green). Notes:
   `~/scratch/orchestration-climb-notes.md`.
 - **Familiars are summoned, never conscripted.** New task work always
   gets a fresh construct. Existing sessions get coordination only: acks,
