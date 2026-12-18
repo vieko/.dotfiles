@@ -24,12 +24,24 @@
 #   7. With -B, the golem shows on the sigil session map as a task: `doing`
 #      at dispatch, updated from the same EXIT trap as the ping (sigil#51).
 #      The map is a view, never a gate: a down sigil server only warns.
+#   8. The sandbox is the default lane (dotfiles#73). golem-request.mjs
+#      builds the controller's request from the anvil args; a run the
+#      controller would refuse (no --verify gate, a private repo it cannot
+#      clone, a dirty checkout, a flag it does not pass on) runs on the Mac,
+#      and the reason is printed and logged. summons.log gets lane= on the
+#      dispatch line and a kind=golem-result line on every exit.
 #
 # The ping is a claim, not a review: every golem diff still passes the one
 # review pipeline (PHYREXIA.md standing invariant).
 #
 # Usage:
-#   summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]
+#   summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]
+#
+#   (default)  sandbox lane when the run fits it, else the Mac with a reason
+#   --sandbox  sandbox or nothing: refuse instead of falling back to the Mac
+#   --local    run on the Mac; skip the sandbox
+#   ANVIL_SANDBOX_REQUEST=<file>  use a hand-written request instead of
+#              building one (the bake-off's way)
 #
 #   -m alias   vessel: haiku|sol|sonnet|opus|fable|astra|luna|terra|glm (anvil's aliases;
 #              astra needs anvil >= 0.3.1, sol the 2026-09-22 alias refresh).
@@ -81,14 +93,21 @@
 
 set -euo pipefail
 
-# Long-form sandbox switch is removed before getopts so the default lane's
-# parsing and generated runner remain byte-for-byte unchanged.
-sandbox_enabled=0
+# Long-form lane switches are removed before getopts. Only switches before
+# <name> count; anything after it is anvil's.
+sandbox_mode=auto
 filtered_args=()
+lane_flags_done=0
 for arg in "$@"; do
-    if [[ "$arg" == "--sandbox" ]]; then sandbox_enabled=1; else filtered_args+=("$arg"); fi
+    if [[ $lane_flags_done -eq 0 && "$arg" == "--sandbox" ]]; then sandbox_mode=require
+    elif [[ $lane_flags_done -eq 0 && "$arg" == "--local" ]]; then sandbox_mode=off
+    else
+        [[ "$arg" == "--" ]] && lane_flags_done=1
+        filtered_args+=("$arg")
+    fi
 done
-set -- "${filtered_args[@]}"
+set -- "${filtered_args[@]+"${filtered_args[@]}"}"
+sandbox_enabled=0
 
 LOG_DIR="$HOME/scratch/logs"
 PIPOST_SHIM="$HOME/.pi/agent/post/bin/pi-post"   # stable, extension-owned (pi-post v0.7.0+, issue #6)
@@ -128,7 +147,7 @@ done
 shift $((OPTIND - 1))
 
 [[ -z "$stream" || "$stream" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "error: -S takes lowercase words joined by hyphens: $stream" >&2; exit 2; }
-[[ $# -ge 2 ]] || { echo "usage: summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]" >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]" >&2; exit 2; }
 
 alias_ok "$vessel" || { echo "error: unknown vessel alias: $vessel (anvil aliases: haiku|sol|sonnet|opus|fable|astra|luna|terra|glm)" >&2; exit 2; }
 
@@ -220,20 +239,50 @@ if [[ $no_report -eq 0 ]]; then
     fi
 fi
 
+mkdir -p "$LOG_DIR"
+ts="$(date +%Y%m%d-%H%M%S)"
+
+# Lane (dotfiles#73): sandbox when the run fits, else the Mac with a reason.
 sandbox_request="${ANVIL_SANDBOX_REQUEST:-}"
 sandbox_controller="${ANVIL_SANDBOX_CONTROLLER:-$HOME/.dotfiles/scripts/sandbox/anvil-sandbox.mjs}"
+sandbox_builder="${ANVIL_SANDBOX_BUILDER:-$(dirname "$sandbox_controller")/golem-request.mjs}"
 sandbox_lane_env="${ANVIL_SANDBOX_LANE_ENV:-$HOME/private/lanes/sandbox-golem.env}"
-if [[ $sandbox_enabled -eq 1 && $dry_run -eq 0 ]]; then
-    [[ -n "$sandbox_request" && -r "$sandbox_request" ]] || { echo "error: --sandbox requires ANVIL_SANDBOX_REQUEST to name a readable request JSON" >&2; exit 2; }
+lane=local
+lane_reason=""
+req_dir=""
+if [[ $sandbox_mode == off ]]; then
+    lane_reason="--local"
+elif [[ -n "$sandbox_request" ]]; then
+    [[ $dry_run -eq 1 || -r "$sandbox_request" ]] || { echo "error: ANVIL_SANDBOX_REQUEST is not a readable request JSON: $sandbox_request" >&2; exit 2; }
+    lane=sandbox
+else
+    req_dir="$LOG_DIR/golem-$name-$ts.request"
+    dispatch_id="$(printf '%s-%s' "$name" "$ts" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-80)"
+    # The builder gets the lane env (non-secret ids) in a subshell only.
+    plan="$(set -a; [[ -r "$sandbox_lane_env" ]] && source "$sandbox_lane_env"; set +a
+            node "$sandbox_builder" --name "$name" --spec "$spec" --model "$vessel" --out "$req_dir" --dispatch "$dispatch_id" -- "$@" 2>/dev/null)" \
+        || plan='{"lane":"local","reason":"the sandbox request builder failed"}'
+    lane="$(jq -r '.lane // "local"' <<<"$plan" 2>/dev/null)" || lane=local
+    if [[ "$lane" == sandbox ]]; then
+        sandbox_request="$(jq -r '.request' <<<"$plan")"
+    else
+        lane=local
+        lane_reason="$(jq -r '.reason // "the sandbox request builder gave no answer"' <<<"$plan" 2>/dev/null)" || lane_reason="the sandbox request builder gave no answer"
+    fi
+fi
+if [[ $lane == local && $sandbox_mode == require ]]; then
+    echo "error: --sandbox: this run cannot go to the sandbox: $lane_reason" >&2
+    exit 2
+fi
+if [[ $lane == sandbox ]]; then
     [[ -r "$sandbox_controller" ]] || { echo "error: sandbox controller not found: $sandbox_controller" >&2; exit 2; }
+    sandbox_enabled=1
 fi
 
 term="$HOME/.scripts/construct-term.sh"
 backend="$("$term" backend 2>/dev/null)" || backend=""
 [[ $dry_run -eq 1 || -n "$backend" ]] || { echo "error: summon-golem.sh requires tmux or Rex" >&2; exit 1; }
 
-mkdir -p "$LOG_DIR"
-ts="$(date +%Y%m%d-%H%M%S)"
 log="$LOG_DIR/golem-$name-$ts.log"
 result="$LOG_DIR/golem-$name-$ts.json"
 runner="$LOG_DIR/golem-$name-$ts.runner.sh"
@@ -255,6 +304,9 @@ set -uo pipefail
 RESULT=$(printf '%q' "$result")
 LOG=$(printf '%q' "$log")
 NAME=$(printf '%q' "$name")
+WINDOW=$(printf '%q' "$window")
+LANE=$(printf '%q' "$lane")
+SUMMONS=$(printf '%q' "$LOG_DIR/summons.log")
 PINGED=0
 EOF
     if [[ $sandbox_enabled -eq 1 ]]; then
@@ -419,7 +471,16 @@ status_close() {
         status error "$NAME: gate red after $tries${reason:+, $reason}"
     fi
 }
-trap 'status_close "${ANVIL_STATUS:-interrupted}"; map_close "${ANVIL_STATUS:-interrupted}"; ping "${ANVIL_STATUS:-interrupted}"' EXIT
+# Outcome ledger (dotfiles#73): one countable line per golem, on any exit.
+LEDGERED=0
+ledger() {
+    [[ $LEDGERED -eq 1 ]] && return 0
+    LEDGERED=1
+    local passed="?"
+    [[ -s "$RESULT" ]] && { passed="$(jq -r '.passed // "?"' "$RESULT" 2>/dev/null)" || passed="?"; }
+    echo "$(date +%Y-%m-%dT%H:%M:%S%z) kind=golem-result window=$WINDOW lane=$LANE exit=$1 passed=$passed" >> "$SUMMONS"
+}
+trap 'status_close "${ANVIL_STATUS:-interrupted}"; map_close "${ANVIL_STATUS:-interrupted}"; ledger "${ANVIL_STATUS:-interrupted}"; ping "${ANVIL_STATUS:-interrupted}"' EXIT
 status working "$NAME: anvil running"
 
 EOF
@@ -441,6 +502,7 @@ EOF
     cat <<EOF
 status_close "\$ANVIL_STATUS"
 map_close "\$ANVIL_STATUS"
+ledger "\$ANVIL_STATUS"
 ping "\$ANVIL_STATUS"
 echo
 if [[ \$ANVIL_STATUS -eq 0 && $keep_window -eq 0 && -n "\${TMUX_PANE:-}\${REX_BLOCK:-}" ]]; then
@@ -467,7 +529,14 @@ if [[ $dry_run -eq 1 ]]; then
     echo "  bash $runner"
     echo "--- runner ---"
     cat "$runner"
+    if [[ $lane == sandbox ]]; then
+        echo "--- lane: sandbox, request $sandbox_request ---"
+        cat "$sandbox_request" 2>/dev/null
+    else
+        echo "--- lane: local ($lane_reason) ---"
+    fi
     rm -f "$runner"
+    [[ -n "$req_dir" ]] && rm -rf "$req_dir"
     exit 0
 fi
 
@@ -491,8 +560,11 @@ printf 'bash %q' "$runner" | "$term" send "$pane_id"
 # Keys only: -e values can be credentials, and summons.log is plaintext.
 env_keys=()
 for kv in "${golem_env[@]+"${golem_env[@]}"}"; do env_keys+=("${kv%%=*}"); done
-echo "$(date +%Y-%m-%dT%H:%M:%S%z) kind=golem vessel=$vessel window=$window${PI_SESSION_ADDRESS:+ by=$PI_SESSION_ADDRESS}${stream:+ stream=$stream} pane=$pane_id spec=$spec${reason:+ reason=$reason}${env_keys[*]+ env=${env_keys[*]}}" >> "$LOG_DIR/summons.log"
+why=""
+if [[ $lane == local ]]; then why=" why=\"$(tr -d '"\n' <<<"$lane_reason")\""; fi
+echo "$(date +%Y-%m-%dT%H:%M:%S%z) kind=golem lane=$lane${why} vessel=$vessel window=$window${PI_SESSION_ADDRESS:+ by=$PI_SESSION_ADDRESS}${stream:+ stream=$stream} pane=$pane_id spec=$spec${reason:+ reason=$reason}${env_keys[*]+ env=${env_keys[*]}}" >> "$LOG_DIR/summons.log"
 echo "summoned: window $window${stream:+ in session $stream} (pane $pane_id), vessel $vessel"
+if [[ $lane == sandbox ]]; then echo "lane: sandbox (request $sandbox_request)"; else echo "lane: local -- $lane_reason"; fi
 echo "log: $log"
 echo "result: $result"
 [[ $no_report -eq 0 ]] && echo "ping: wired to $report_to (fires on every exit path)"
