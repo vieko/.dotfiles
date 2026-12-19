@@ -46,7 +46,6 @@ brew install \
   lazygit \
   yazi \
   starship \
-  tmux \
   neovim \
   kitty \
   ghostty \
@@ -116,7 +115,6 @@ cd .dotfiles
 stow bash
 stow git
 stow kitty
-stow tmux
 stow nvim
 stow starship
 stow bat
@@ -238,27 +236,9 @@ bat cache --build
 
 ---
 
-## PHASE 5: Terminal Multiplexer & Editor Setup
+## PHASE 5: Editor Setup
 
-### 5.1 Tmux Session Setup
-
-Tmux will auto-start with default session based on hostname. For "scourge", the default session name will be "SCOURGE".
-
-Windows created:
-- `void` (terminal)
-- `altar` (editor)
-- `invoke` (runner)
-- `coven` (logs)
-- `scry` (learn)
-- `arcana` (dotfiles)
-
-To manually start:
-
-```bash
-~/.scripts/tmux-start.sh
-```
-
-### 5.2 Neovim Setup
+### 5.1 Neovim Setup
 
 ```bash
 # Neovim uses lazy.nvim for plugin management
@@ -271,7 +251,7 @@ stylua ~/.config/nvim
 # Note: Language servers (LSP) install lazily on first use
 ```
 
-### 5.3 Verify Git Configuration
+### 5.2 Verify Git Configuration
 
 ```bash
 git config user.name  # Should be: Vieko Franetovic
@@ -433,7 +413,6 @@ command -v git && echo "✓ git"
 command -v stow && echo "✓ stow"
 command -v bash && echo "✓ bash"
 command -v nvim && echo "✓ nvim"
-command -v tmux && echo "✓ tmux"
 command -v kitty && echo "✓ kitty"
 command -v sketchybar && echo "✓ sketchybar"
 command -v aerospace && echo "✓ aerospace"
@@ -448,7 +427,6 @@ command -v gh && echo "✓ gh"
 ```bash
 # Verify all symlinks are created:
 ls -la ~/.config/nvim/init.lua
-ls -la ~/.config/tmux/tmux.conf
 ls -la ~/.config/kitty/kitty.conf
 ls -la ~/.config/sketchybar/sketchybarrc
 ls -la ~/.config/aerospace/aerospace.toml
@@ -566,22 +544,6 @@ git -c commit.gpgsign=true commit --allow-empty -m "test"
 git log --show-signature -1
 ```
 
-### Tmux session not auto-starting
-
-```bash
-# Verify script is executable:
-ls -la ~/.scripts/tmux-start.sh
-
-# Manually run:
-~/.scripts/tmux-start.sh
-
-# Check session name for "scourge":
-tmux list-sessions  # Should show "SCOURGE" session
-
-# Add to shell profile if auto-start desired:
-# Add to ~/.bashrc: exec ~/.scripts/tmux-start.sh
-```
-
 ---
 
 ## QUICK REFERENCE: Key Files & Locations
@@ -591,7 +553,6 @@ tmux list-sessions  # Should show "SCOURGE" session
 | **Bash** | `~/.bashrc`, `~/.bash_exports` | Shell configuration, environment variables |
 | **Git** | `~/.gitconfig`, `~/.gitconfig-macos` | Git settings, GPG signing, aliases |
 | **Neovim** | `~/.config/nvim/` | Editor configuration |
-| **Tmux** | `~/.config/tmux/tmux.conf` | Terminal multiplexer |
 | **Kitty** | `~/.config/kitty/kitty.conf` | Terminal emulator |
 | **Ghostty** | `~/.config/ghostty/config` | Terminal emulator |
 | **Starship** | `~/.config/starship.toml` | Shell prompt |
@@ -647,4 +608,3 @@ BASE0E = #c678dd  (Purple - accent)
 - **SketchyBar GitHub**: https://github.com/FelixKratz/SketchyBar
 - **Karabiner-Elements**: https://karabiner-elements.pqrs.org/
 - **Neovim**: https://neovim.io/
-- **Tmux**: https://github.com/tmux/tmux

@@ -1,6 +1,6 @@
 # Keys (macOS / phyrexia)
 
-Cmd = OS and Aerospace. Ctrl = tmux, Pi, nvim, readline. Alt = word motion.
+Cmd = OS and Aerospace. Ctrl = Rex, Pi, nvim, readline. Alt = word motion.
 Full layer map and collision audit: `docs/keybindings.md`, `keybind-audit.sh`.
 
 ## Aerospace (Cmd)
@@ -19,26 +19,19 @@ Full layer map and collision audit: `docs/keybindings.md`, `keybind-audit.sh`.
 - Outside terminals and Zed: `Ctrl+{C,V,X,A,F,Z,Y,T,W,N,R}` act as Cmd.
 - Inside terminals: `Ctrl+Shift+C/V` copy / paste.
 
-## tmux (prefix `C-a`)
-
-- `c` new window. `n` / `p` next / prev. `w` pick. `,` rename. `.` swap with index.
-- `|` / `-` split. `\` / `_` full-width split.
-- `h/j/k/l` focus pane. `H/J/K/L` resize. `<` / `>` swap pane. `z` zoom. `x` kill.
-- `[` copy mode (vi; `v` select, `y` yank). `y` yank command line. `Y` yank cwd.
-- `C-s` save session. `C-r` restore. `d` detach. `$` rename session.
-- `?` this card. `:list-keys` the raw table.
-- No bare Ctrl chords at the root: they belong to the app in the pane.
-
 ## Rex (prefix `C-a`, rex/.config/rex/init.lua)
 
-- Same keys as tmux for tabs, panes, splits, zoom, kill, `?` card.
+- `c` new tab. `n` / `p` next / prev. `1..9` go to tab, `0` last tab. `,` rename. `<` / `>` move tab. `&` close tab.
+- `|` / `-` split. `\` / `_` full-width / full-height split.
+- `h/j/k/l` focus pane. `o` / `;` next / previous pane. `H/J/K/L` resize. `z` zoom. `x` close pane.
 - `r` resize mode (`hjkl` 5%, `HJKL` 15%, `=` balance, Esc leaves). `=` balance outside the mode too.
 - `Space` / `Shift+Space` next / previous layout (even-h, even-v, main-h, main-v, tiled).
-- `f` float pane. `!` pane to new tab. `0` last tab. `s` / `w` session picker.
+- `f` float pane. `!` pane to new tab. `s` / `w` session picker. `C` new session. `$` rename session. `(` / `)` previous / next session.
 - `[` copy mode (vi; `v` select, `y` yank, `q` leaves). Find is `Cmd+F`. `:` command palette. `Y` copy pane directory.
-- `a` Activity: every agent and golem across sessions, blocked first (tmux's `a` was last window).
+- `a` Activity: every agent and golem across sessions, blocked first.
 - `g` Sigil console in a pane at the right of the tab; `g` again closes it.
-- Not ported: `.` swap with index, `d` detach, `C-s` / `C-r`.
+- `?` this card. `rex keymap` the raw table.
+- No bare Ctrl chords: they belong to the program in the pane. `C-a C-a` sends a literal `C-a`.
 
 ## Pi (Ctrl)
 
@@ -49,4 +42,4 @@ Full layer map and collision audit: `docs/keybindings.md`, `keybind-audit.sh`.
 
 ## nvim
 
-- `C-h/j/k/l`: cross pane edges into tmux (nvim side only).
+- `C-h/j/k/l`: move between nvim splits.

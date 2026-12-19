@@ -55,7 +55,7 @@ function installedVersion(): string | undefined {
 
 // First tokens that mean "this is a shell command, not a prompt".
 const SHELL_HEAD =
-	/^(git|gh|ls|cat|pwd|cd|rg|grep|find|pnpm|npm|npx|node|bun|anvil|linear|tmux|vercel|jq|curl|docker|make|cargo|go|python3?|kubectl|stow|brew|which|echo|tail|head|wc)\b/;
+	/^(git|gh|ls|cat|pwd|cd|rg|grep|find|pnpm|npm|npx|node|bun|anvil|linear|rex|vercel|jq|curl|docker|make|cargo|go|python3?|kubectl|stow|brew|which|echo|tail|head|wc)\b/;
 // Natural-language tells that override the shell guess.
 const PROSE_TELL = /[?]|\b(please|can you|could you|should|why|what|how|the|and then|explain|check if)\b/i;
 

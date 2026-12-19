@@ -7,7 +7,7 @@ collisions. Linux (Hyprland) has its own layer map in `docs/hyprland.md`.
 
 - **Cmd** belongs to the OS and the window manager (Aerospace). Apps see Cmd
   only for chords Aerospace does not claim.
-- **Ctrl** belongs to the terminal stack: tmux, Pi, nvim, readline. No
+- **Ctrl** belongs to the terminal stack: Rex, Pi, nvim, readline. No
   system-wide Ctrl chord may be enabled, because macOS intercepts symbolic
   hotkeys before the app sees the key.
 - **Alt** is TUI word navigation (`macos-option-as-alt` in Ghostty/kitty).
@@ -27,10 +27,9 @@ A keypress is claimed by the first layer that binds it.
 | Aerospace | `aerospace/.config/aerospace/aerospace.toml` | global | `cmd+shift+enter` new Rex window (trial), `cmd+h/j/k/l` focus, `cmd+shift+h/j/k/l` move, `cmd+1..0` workspace, `cmd+shift+1..0` move to workspace, `cmd+space` float toggle, `cmd+shift+f` fullscreen |
 | Ghostty global | `ghostty/.config/ghostty/config` | global | none during the Rex trial; `cmd+shift+enter` new window is commented out and Aerospace binds the chord to `rex-new-window.sh` |
 | Ghostty local | same | terminal | Ghostty defaults minus what Aerospace claims (`cmd+1..9` tabs are dead by design) |
-| tmux | `tmux/.config/tmux/tmux.conf` + tmux-pain-control | terminal | prefix `C-a`; `prefix + h/j/k/l` panes, `prefix + \| -` splits, `prefix + .` swap window. **No root-table Ctrl bindings** (vim-tmux-navigator's tmux half was removed on purpose) |
-| Rex | `rex/.config/rex/init.lua` | terminal (trial) | prefix `C-a` sequences mirroring tmux; Rex app defaults are Cmd chords, so Aerospace keeps `cmd+h/j/k/l` and `cmd+1..0`. `rex keymap` lists our bindings, not the app defaults |
+| Rex | `rex/.config/rex/init.lua` | terminal (trial) | prefix `C-a` sequences only: `prefix + h/j/k/l` panes, `prefix + \| -` splits, `prefix + c/n/p` tabs. **No bare Ctrl bindings**: they belong to the program in the pane. Rex app defaults are Cmd chords, so Aerospace keeps `cmd+h/j/k/l` and `cmd+1..0`. `rex keymap` lists our bindings, not the app defaults |
 | Pi | `pi/.pi/agent/keybindings.json` + defaults | terminal | `ctrl+shift+n/r/t/f/s` sessions, `ctrl+p/n` history, `ctrl+.` model cycle, plus the readline-style editor defaults |
-| nvim | `nvim/.config/nvim/lua/core/editor.lua` | terminal | `C-h/j/k/l` cross pane edges into tmux (nvim side of vim-tmux-navigator calls `tmux select-pane`) |
+| nvim | `nvim/.config/nvim/lua/core/editor.lua` | terminal | `C-h/j/k/l` move between nvim splits; they stop at the edge of nvim |
 
 Zed is excluded from the Karabiner Ctrl->Cmd rules like a terminal (vim mode
 and its integrated terminal need raw Ctrl).
@@ -45,13 +44,13 @@ and its integrated terminal need raw Ctrl).
   carries Shift so `cmd+enter` stays "submit" in Linear/GitHub/Gmail/Chrome.
 - `ctrl+d/p/s` -> Cmd outside terminals: dropped on purpose (Spotlight,
   Print, Save Page dialogs on a stray press).
-- bare `C-l` / `C-k` navigation from shell panes in tmux: use the prefix.
+- bare `C-l` / `C-k` navigation from shell panes in Rex: use the prefix.
 
 ## Quick reference
 
 `docs/keybindings-card.md` is the one-screen version of this file: the
 chords you actually press, grouped by layer. `keys` (in `scripts/`) renders
-it with bat; tmux `prefix + ?` opens it in a popup; `keys <pattern>` greps
+it with bat; Rex `prefix + ?` opens it in a floating pane; `keys <pattern>` greps
 it; `keys -e` edits it. Pi's `/cheat` ends with a short "Around pi" section
 that points here. When a chord changes, update the card and the table above
 together.
@@ -59,7 +58,7 @@ together.
 ## Auditing
 
 `~/.scripts/keybind-audit.sh` (in `scripts/`) collects chords from the live
-symbolic hotkeys, Karabiner, Aerospace, Ghostty, live tmux root table and Pi
+symbolic hotkeys, Karabiner, Aerospace, Ghostty, Rex and Pi
 (defaults + overrides), normalizes them, and prints chords shared between
 layers. Exit 1 on a collision with a global layer. `--all` dumps the table.
 Rex counts as a terminal layer: `rex keymap` (our `init.lua`, a sequence

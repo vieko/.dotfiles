@@ -15,8 +15,7 @@
  * construct-term.sh (a Rex block). The session restores its
  * model and thinking level. Env a summon set inline on the pi command
  * (PI_COUNSEL, SIGIL_ROLE, SIGIL_ROOM) is carried over, since the pane's
- * shell never had it. Outside Rex, or in tmux inside Rex, it prints the
- * command instead.
+ * shell never had it. Outside Rex it prints the command instead.
  *
  * Launcher support upstream (earendil-works/pi#11748) was declined on
  * 2026-11-04, so this extension is the permanent fix.
@@ -40,11 +39,10 @@ const EXIT_WAIT_S = 60;
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 // construct-term.sh id of the pane this process runs in. construct-term.sh
-// is Rex only (dotfiles#77); in tmux inside Rex the block's input goes to
-// whichever tmux pane has focus, so there is no pane to type into.
+// is Rex only (dotfiles#77).
 function paneId(): string | undefined {
 	const env = process.env;
-	if (env.TMUX || !env.REX_BLOCK) return undefined;
+	if (!env.REX_BLOCK) return undefined;
 	const session = env.REX_SESSION ?? rexSessionOf(env.REX_BLOCK);
 	return session ? `rex/${session}/${env.REX_BLOCK}` : undefined;
 }

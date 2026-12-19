@@ -7,7 +7,7 @@ packages from `pi/.pi/agent/settings.json`.
 ```bash
 git clone git@github.com:vieko/.dotfiles ~/.dotfiles
 cd ~/.dotfiles
-stow bash git ghostty tmux nvim starship bat btop lazygit yazi assets \
+stow bash git ghostty nvim starship bat btop lazygit yazi assets \
      claude pi agents \
      macos macos-keyboard aerospace sketchybar
 git clone git@github.com:vieko/anvil   ~/dev/anvil    # anvil skill symlink target (successor to forge)

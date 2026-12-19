@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # keys: show the keybinding card (docs/keybindings-card.md in the dotfiles).
 #
-# Bound to tmux `prefix + ?` as a display-popup; also fine from a plain shell.
+# Bound to Rex `prefix + ?` (the keys_card action in init.lua); also fine from a plain shell.
 # `keys -e` opens the card in $EDITOR. `keys <pattern>` greps the card.
 #
 # Renders with bat when available (markdown highlighting, pager), otherwise

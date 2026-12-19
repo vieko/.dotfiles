@@ -91,7 +91,7 @@ defaults write com.apple.HIToolbox AppleEnabledInputSources -array \
 # Symbolic hotkeys (system-wide chords)
 # ============================================================================
 # Principle on this machine: Cmd = OS / window manager (Aerospace), Ctrl =
-# terminal, tmux and TUIs. System hotkeys are intercepted before the app sees
+# terminal and TUIs. System hotkeys are intercepted before the app sees
 # the key, so any Ctrl-chord left enabled here is dead inside the terminal.
 #
 # Disabled:

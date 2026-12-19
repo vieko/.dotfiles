@@ -5,14 +5,14 @@
 # Rule of thumb (established sessions 12 & 14):
 #   - .bash_profile  -> runs once per login shell. Env vars, PATH mutations,
 #                       1Password secret hydration, version-manager init.
-#                       Inherited by every child shell (tmux panes, subshells,
-#                       Pi's `bash -c` invocations).
+#                       Inherited by every child shell (subshells, Pi's
+#                       `bash -c` invocations).
 #   - .bashrc        -> runs per interactive shell. Aliases, prompt, completion,
 #                       anything that must re-apply in every pane.
 #
-# Putting env/PATH here (not in .bashrc) means tmux panes inherit the resolved
-# environment instead of re-running expensive bootstrap (op inject, fnm env,
-# brew shellenv) on every new pane.
+# Putting env/PATH here (not in .bashrc) means child shells inherit the
+# resolved environment instead of re-running expensive bootstrap (op inject,
+# fnm env, brew shellenv) in every interactive shell.
 
 # source global definitions (Linux only - macOS doesn't need this)
 if [[ "$OSTYPE" == "linux-gnu"* ]] && [ -f /etc/bashrc ]; then
@@ -39,24 +39,23 @@ fi
 # Source of truth: ~/.dotfiles/bash/env.op (op:// refs only, safe to commit).
 #
 # This lives in .bash_profile (login shells only), not .bashrc, so it runs
-# once per terminal session — not per pane. tmux/subshells inherit the
-# resolved env from the login shell instead of re-running `op inject`,
-# which avoids re-prompting for 1Password authorization on every pane.
+# once per terminal session. Subshells inherit the resolved env from the
+# login shell instead of re-running `op inject`, which avoids re-prompting
+# for 1Password authorization in every shell.
 #
 # Sentinel guard (OP_ENV_HYDRATED): inject once, then export the marker so
 # every child shell inherits it and skips re-injection. This makes the
 # "inherit, don't re-run" contract robust regardless of how the child was
-# spawned -- a login subshell (tmux stock `default-command`, or a coding
-# agent whose Bash tool spawns `bash -l` per command) no longer re-runs
-# this block, so the 1Password app stops re-prompting on every command.
-# (The tmux non-login `default-command` is still the right config, but the
-# sentinel is the belt-and-suspenders that survives a missing one.)
+# spawned -- a login subshell (e.g. a coding agent whose Bash tool spawns
+# `bash -l` per command) no longer re-runs this block, so the 1Password app
+# stops re-prompting on every command.
 #
 # Second guard (resolved-secret presence): skip injection whenever the env
 # is already hydrated -- detected via a representative key (AI_GATEWAY_API_KEY).
-# The sentinel can fail to propagate (e.g. a tmux server seeded before the
-# marker existed carries the resolved secrets but not OP_ENV_HYDRATED), which
-# defeats the sentinel-only check and reopens the per-command modal storm.
+# The sentinel can fail to propagate (e.g. a long-lived parent process
+# seeded before the marker existed has the resolved secrets but not
+# OP_ENV_HYDRATED), which defeats the sentinel-only check and reopens the
+# per-command modal storm.
 # Guarding on the actual inherited secret is robust to that: any child that
 # already has the key skips `op inject` regardless of the sentinel. A truly
 # fresh login (no key in env) still injects.
@@ -67,10 +66,10 @@ fi
 # start injects and leaves the result in a 0600 file named after the server
 # socket's inode and birth time; later Rex shells source it. Any login shell
 # deletes files whose server is gone or restarted, so the secrets live about
-# as long as that server, like a tmux server's env. Shells outside Rex never
-# read the file. A lock makes the panes that layout restore opens at once
-# wait for the first inject instead of prompting each. They wait while the
-# lock's shell lives (up to 5 minutes): after a reboot 1Password wants the
+# as long as that server. Shells outside Rex never read the file. A lock
+# makes the panes that layout restore opens at once wait for the first
+# inject instead of prompting each. They wait while the lock's shell lives
+# (up to 5 minutes): after a reboot 1Password wants the
 # typed password, and a 20s wait gave one prompt per tab (2026-11 trial).
 # A pane that waited and still has no file skips the inject; the notice
 # below points to op-hydrate.
@@ -142,8 +141,8 @@ fi
 unset _opRexCache _opRexDir _opRexId _opRexFile _opRexOwner _opRexPid _opRexWaited
 
 # A login shell racing 1Password at boot (app not yet unlocked) skips the
-# block above silently, and a tmux server started from it seeds every pane
-# without secrets (2026-10-01). Say so; `op-hydrate` (.bash_ai) repairs it.
+# block above silently and has no secrets (2026-10-01). Say so;
+# `op-hydrate` (.bash_ai) repairs it.
 if [[ -z "$AI_GATEWAY_API_KEY" ]] && command -v op &>/dev/null; then
     echo "[op] 1Password secrets not loaded (app locked or not ready). Run: op-hydrate" >&2
 fi

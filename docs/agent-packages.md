@@ -98,8 +98,8 @@ is one token with no spaces inside:
 | `follow:` | `extensions/waits.ts` | detached host `pr-wait.sh` or gtm `pr-wait`/`deploy-wait --notify` runs (`#N`, `deploy#N`, `deploy@main`, or a count); `!` when one exited without a delivered message (`/waits` shows its log) |
 
 Example: `styles:ste redact:1 remind:2 boards:gtm+status follow:#3146`.
-`tmux-status.ts` writes tmux, not the footer. `turn-clock.ts` prints its
-"done 15:30 · 13s" line in the chat, not the footer.
+`turn-clock.ts` prints its "done 15:30 · 13s" line in the chat, not the
+footer.
 
 Run `pi/.pi/agent/setup-pi.sh` once after stowing on a fresh machine, and again
 whenever `settings.base.json` or a host fragment changes. Because the generated

@@ -80,20 +80,18 @@ test("close of an unknown name fails and closes nothing", () => {
 	assert.deepEqual(closes(r), []);
 });
 
-test("backend is rex in a Rex terminal and fails elsewhere, tmux included", () => {
+test("backend is rex in a Rex terminal and fails elsewhere", () => {
 	const rex = run(["backend"], { REX_BLOCK: "block:x" });
 	assert.equal(rex.code, 0);
 	assert.equal(rex.out.trim(), "rex");
-	for (const env of [{}, { TMUX: "/tmp/tmux-501/default,1,0", TMUX_PANE: "%1" }]) {
-		const r = run(["backend"], env);
-		assert.equal(r.code, 1);
-		assert.match(r.err, /not in a Rex terminal/);
-	}
+	const r = run(["backend"]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, /not in a Rex terminal/);
 });
 
-test("tmux pane ids are rejected", () => {
+test("an id that is not a Rex construct id is rejected", () => {
 	for (const sub of ["send", "capture", "command"]) {
-		const r = run([sub, "%12"], { TMUX: "/tmp/tmux-501/default,1,0", TMUX_PANE: "%12" });
+		const r = run([sub, "%12"]);
 		assert.equal(r.code, 1, sub);
 		assert.match(r.err, /not a rex construct id/);
 		assert.deepEqual(r.calls, []);
@@ -104,14 +102,13 @@ test("close-self closes the caller's block, and needs a Rex terminal", () => {
 	const r = run(["close-self"], { REX_BLOCK: "block:x" });
 	assert.equal(r.code, 0, r.err);
 	assert.deepEqual(r.calls, ["block close block:x"]);
-	const tmux = run(["close-self"], { TMUX_PANE: "%1" });
-	assert.equal(tmux.code, 1);
-	assert.deepEqual(tmux.calls, []);
+	const outside = run(["close-self"]);
+	assert.equal(outside.code, 1);
+	assert.deepEqual(outside.calls, []);
 });
 
-test("usage text names close and has no tmux", () => {
+test("usage text names close", () => {
 	const r = run([]);
 	assert.equal(r.code, 2);
 	assert.match(r.err, /construct-term\.sh close WINDOW/);
-	assert.doesNotMatch(r.err, /tmux/i);
 });

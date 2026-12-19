@@ -51,9 +51,3 @@ This pattern can be reused for other tools that don't support environment variab
 - Neovim auto-detects clipboard tool: `pbcopy/pbpaste` on macOS, `wl-copy` on Wayland, `xclip` on X11
 - Do NOT hardcode clipboard commands in configs
 
-**Tmux** clipboard integration:
-
-- Uses `tmux-yank` plugin (auto-detects OS)
-- Copy mode: `Space` to start selection, `y` to copy to system clipboard
-- Integrates seamlessly with system clipboard on both macOS and Linux
-

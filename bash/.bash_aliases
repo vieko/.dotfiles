@@ -20,7 +20,6 @@ alias lk="lazydocker"
 alias qcd=fcd
 
 # ==> aliases for editors
-alias summon="tmux-start.sh"
 alias demons="nvim"
 
 # ==> aliases for wallpapers (Linux/Hyprland only)

@@ -64,7 +64,7 @@ if command -v jj &>/dev/null; then
 fi
 
 # 1Password env injection lives in .bash_profile (login shells only) so
-# subshells (tmux panes etc.) inherit the resolved env from the login
+# subshells inherit the resolved env from the login
 # shell instead of re-running `op inject` and re-prompting for auth.
 
 # Load fnm if available (skip if already loaded in .bash_profile)
@@ -88,8 +88,8 @@ eval "$(zoxide init bash)"
 # Socket Firewall registry credentials -- ~/.npmrc references
 # ${SOCKET_PASSWORD_B64}, hydrated from this local file (written by
 # socket-firewall-init, 0600). The init script only hooked .bash_profile
-# (login shells); source here too so non-login shells -- tmux panes whose
-# server env predates the rollout -- don't WARN on every pnpm invocation.
+# (login shells); source here too so non-login shells whose parent env
+# predates the rollout don't WARN on every pnpm invocation.
 # Idempotent plain-file source: no 1Password prompt involved.
 [ -f "$HOME/.config/socket-firewall/env.sh" ] && source "$HOME/.config/socket-firewall/env.sh"
 

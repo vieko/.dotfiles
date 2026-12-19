@@ -24,12 +24,6 @@ themes-dir = "colors"
 supported-systems = ["base16", "base24"]
 
 [[items]]
-path = "https://github.com/tinted-theming/tinted-tmux"
-name = "tinted-tmux"
-hook = "tmux run 2> /dev/null && tmux source-file ~/.config/tmux/tmux.conf"
-themes-dir = "colors"
-
-[[items]]
 path = "https://github.com/tinted-theming/tinted-fzf"
 name = "tinted-fzf"
 hook = ". %f"

@@ -2,7 +2,7 @@
   "title": "Ctrl+Shift+C/V clipboard for TERMINALS",
   "rules": [
     {
-      "description": "Map Ctrl+Shift+C/V to ⌘C/⌘V for clipboard in Terminal/Kitty/Ghostty/Zed. Preserves all other Ctrl shortcuts (C/A/Z/X/Y/F for shell/tmux).",
+      "description": "Map Ctrl+Shift+C/V to ⌘C/⌘V for clipboard in Terminal/Kitty/Ghostty/Zed. Preserves all other Ctrl shortcuts (C/A/Z/X/Y/F for the shell and TUIs).",
       "manipulators": [
         {
           "type": "basic",
