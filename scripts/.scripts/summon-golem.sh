@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# summon-golem.sh -- dispatch an Anvil golem in a named tmux or Rex window with a
+# summon-golem.sh -- dispatch an Anvil golem in a named Rex window with a
 # guaranteed completion ping back to the summoner via pi-post.
 #
 # Encodes the invariants from the 2026-08-21 golem-2055 dispatch review:
@@ -8,9 +8,9 @@
 #      wrapper owns logistics. The agent inside an anvil run is gate-bound
 #      and never does messaging.
 #   2. The summoner's address is captured from this shell's env and baked
-#      into the runner as a literal. tmux windows get the server's env and
-#      Rex windows a fresh login env, never the dispatching pane's --
-#      interpolation-by-luck is not a mechanism.
+#      into the runner as a literal. A Rex window gets a fresh login env,
+#      never the dispatching pane's -- interpolation-by-luck is not a
+#      mechanism.
 #   3. `anvil run --json` writes the result to a file; the ping reports the
 #      parsed verdict. No `$?`-through-tee: with --json the stream goes to
 #      stderr and stdout is the result, so anvil's exit status is direct.
@@ -70,8 +70,8 @@
 #              dispatch; `done` (detail: review pending) on a green exit,
 #              still `doing` with the exit code otherwise. '@' means the
 #              summoner's board, as in summon-familiar.sh. sigil#51.
-#   -S stream  open the window in the Rex (or tmux) session named <stream>,
-#              created when missing, instead of the summoner's session. One
+#   -S stream  open the window in the Rex session named <stream>, created
+#              when missing, instead of the summoner's session. One
 #              session per work stream, e.g. the epic or issue; Rex shows the
 #              session name under each tab. Lowercase words joined by hyphens.
 #   -k         keep the window open after a green exit. Default: a green
@@ -85,11 +85,11 @@
 #   [args...]  passed to `anvil run` verbatim (--from, --verify, --scope,
 #              --contract, --effort, -C, ...)
 #
-# Requires tmux or Rex (construct-term.sh picks the one this shell runs in;
-# tmux wins inside both). The window opens with a login shell
-# (env hydration), then runs a generated runner script; the pane stays open
-# after a red exit for inspection and closes itself after a green one (-k
-# to keep it).
+# Requires a Rex terminal (construct-term.sh has the Rex commands). The
+# window opens with a login shell (env hydration), then runs a generated
+# runner script; the pane stays open after a red exit for inspection and
+# closes itself after a green one (-k to keep it). The summoner closes a
+# window that stays: construct-term.sh close golem-<name>.
 
 set -euo pipefail
 
@@ -281,7 +281,7 @@ fi
 
 term="$HOME/.scripts/construct-term.sh"
 backend="$("$term" backend 2>/dev/null)" || backend=""
-[[ $dry_run -eq 1 || -n "$backend" ]] || { echo "error: summon-golem.sh requires tmux or Rex" >&2; exit 1; }
+[[ $dry_run -eq 1 || -n "$backend" ]] || { echo "error: summon-golem.sh requires a Rex terminal (\$REX_BLOCK is not set)" >&2; exit 1; }
 
 log="$LOG_DIR/golem-$name-$ts.log"
 result="$LOG_DIR/golem-$name-$ts.json"
@@ -505,11 +505,12 @@ map_close "\$ANVIL_STATUS"
 ledger "\$ANVIL_STATUS"
 ping "\$ANVIL_STATUS"
 echo
-if [[ \$ANVIL_STATUS -eq 0 && $keep_window -eq 0 && -n "\${TMUX_PANE:-}\${REX_BLOCK:-}" ]]; then
+if [[ \$ANVIL_STATUS -eq 0 && $keep_window -eq 0 && -n "\${REX_BLOCK:-}" ]]; then
     echo "[DONE] $window green. Closing this window in 10s (Ctrl-C to keep). result: \$RESULT"
     sleep 10 && $(printf '%q' "$term") close-self
 else
     echo "[DONE] $window finished (exit \$ANVIL_STATUS). Pane stays open; result: \$RESULT"
+    echo "       close it from the summoner: construct-term.sh close $window"
 fi
 EOF
 } > "$runner"
@@ -525,7 +526,7 @@ map_open() {
 
 if [[ $dry_run -eq 1 ]]; then
     [[ -n "$map_id" ]] && echo "dry-run: would open map task $map_task (\"$map_title\") on $map_id at $sigil_server"
-    echo "dry-run: would open ${backend:-tmux or Rex} window $window${stream:+ in session $stream} (login shell, cwd $PWD), then type:"
+    echo "dry-run: would open Rex window $window${stream:+ in session $stream} (login shell, cwd $PWD), then type:"
     echo "  bash $runner"
     echo "--- runner ---"
     cat "$runner"

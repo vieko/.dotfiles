@@ -7,7 +7,7 @@ convention -- never propagate into team repos. Surfaced via the pointer in
 
 ## Topology
 
-    CHAOS             plane      tmux session / machine
+    CHAOS             plane      Rex sessions / machine
       |
       +- <window>     project    one window per project
       |
@@ -16,7 +16,11 @@ convention -- never propagate into team repos. Surfaced via the pointer in
       |
       +- panes        agents     each pane runs an agent session
 
-Same shape as PHYREXIA. `anvil` and `pi` are installed here.
+Same shape as PHYREXIA. `anvil` and `pi` are installed here. chaos runs
+its own Rex server (`docs/rex-assessment.md`, "Linux hosts"), and the
+summon scripts and `construct-term.sh` are Rex only since dotfiles#77:
+window and pane constructs need a Rex terminal, and `summon-familiar.sh
+-P` works in any shell.
 
 ## Roles
 

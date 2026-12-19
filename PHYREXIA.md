@@ -9,17 +9,18 @@ you need the reason for a rule.
 
 ## Topology
 
-    PHYREXIA          plane      tmux or Rex session
+    PHYREXIA          plane      Rex sessions
       +- <window>     project    one per project; random occult name, not a role
       +- <window>     construct  fam-<issue> / golem-<name>; the name is the
                                  in-flight signal; close it on merge
       +- panes        agents     one agent session per pane
 
-Rex is the daily terminal (`docs/rex-assessment.md`). The summon scripts
-and `remind-at.sh` pick tmux or Rex through `construct-term.sh`; tmux wins
-when both are present. Rex cannot move a tab between sessions, so choose
-the stream at summon time: `-S <stream>` on `summon-familiar.sh -W` and
-`summon-golem.sh`.
+Rex is the terminal (`docs/rex-assessment.md`), and the only one the
+summon scripts use (dotfiles#77): they open, read and close windows
+through `construct-term.sh`, which needs a Rex terminal. Close a finished
+construct window from the Summoner with `construct-term.sh close <name>`.
+Rex cannot move a tab between sessions, so choose the stream at summon
+time: `-S <stream>` on `summon-familiar.sh -W` and `summon-golem.sh`.
 
 ## Roles
 
@@ -314,7 +315,7 @@ Rules:
 ## Gates
 
 Before dispatch, run every gate on the fork SHA in a login shell (a new
-tmux or Rex window), not only in the bash tool. It must fail cleanly when
+Rex window), not only in the bash tool. It must fail cleanly when
 the work is not done and pass when it is.
 
 - **The gate must be satisfiable inside `--scope`.** Scope repo-wide lints

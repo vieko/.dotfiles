@@ -36,8 +36,9 @@ shadows the shim. After merging anvil changes, `git -C ~/dev/anvil pull` is
 the whole update. A pi SDK bump also needs a scoped npm override:
 `~/.dotfiles/docs/agent-maintenance.md`, "Anvil runs from the working tree".
 
-**Never spawn `claude -p` in tmux to run anvil.** Use the anvil CLI directly;
-the `claude -p` wrapper-in-tmux pattern bypasses anvil's verification boundary.
+**Never spawn `claude -p` in a terminal window to run anvil.** Use the anvil
+CLI directly; a `claude -p` wrapper in a window bypasses anvil's
+verification boundary.
 
 **Always dispatch anvil with both `-v` (`--verbose`) and `--reasoning`** so the
 pane streams the agent's actions + gate progress in color *and* the thinking
@@ -47,7 +48,7 @@ trace; without them the pane shows only a sparse header + quiet spinner.
 (named window, `--json` result file, `-v --reasoning` defaults, and a pi-post
 completion ping wired at dispatch so the summoner is messaged on every exit
 path instead of polling the pane). Running anvil inline in your own turn and
-blocking on it stays direct. Never hand-roll `anvil run` inside a tmux window.
+blocking on it stays direct. Never hand-roll `anvil run` inside a terminal window.
 
 ## Session lexicon (machine-local planes)
 
@@ -196,8 +197,9 @@ Sequence:
    it should be Done (move it only if it did not move, and never in the
    same parallel batch as the merge), and in the active cycle (set
    `cycle` with `save_issue` if not; GTMENG has cycle auto-add off). Close
-   any construct window (`fam-*`, `golem-*`) for that issue, and report
-   the merge SHA in one line.
+   any construct window (`fam-*`, `golem-*`) for that issue with
+   `~/.scripts/construct-term.sh close <name>`, and report the merge SHA
+   in one line.
 
 Blockers (red check, changes requested, merge conflict) get reported once
 with the concrete cause. Neither a merge instruction nor a PR approval
