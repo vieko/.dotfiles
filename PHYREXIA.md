@@ -47,7 +47,8 @@ time: `-S <stream>` on `summon-familiar.sh -W` and `summon-golem.sh`.
   script prints why. `--local` asks for the Mac on purpose. Spend needs no approval
   per dispatch or snapshot build: the budget is $10K a month for models
   and compute together, and a 4 vCPU / 8 GB sandbox costs about $0.70
-  an hour at full CPU. Controller and setup:
+  an hour at full CPU (gtm golems get 8 vCPU / 16 GB by default, about
+  twice that: the type-check gate needs the memory). Controller and setup:
   `scripts/sandbox/`, `docs/agent-maintenance.md` ("Sandbox lane"); ids in
   `~/private/lanes/sandbox-golem.env`.
 - **Remote familiar** (first slice, 2026-11-27): `remote-familiar start

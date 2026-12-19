@@ -10,7 +10,7 @@
 // Usage: golem-request.mjs --name N --spec S --model M --out DIR [--dispatch ID] -- <anvil args...>
 // Env (from ~/private/lanes/sandbox-golem.env): VERCEL_TEAM_ID, VERCEL_PROJECT_ID,
 // ANVIL_SANDBOX_GH_STS_POLICY; optional ANVIL_SANDBOX_GH_STS_REPOS (default
-// vercel/gtm), ANVIL_SANDBOX_VCPUS (4), ANVIL_SANDBOX_TIMEOUT_MS (7200000).
+// vercel/gtm), ANVIL_SANDBOX_VCPUS (4; 8 for vercel/gtm), ANVIL_SANDBOX_TIMEOUT_MS (7200000).
 // No dependencies: the house checks run its test without an install.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,11 @@ const IGNORED = new Set(['--json', '-v', '--verbose', '--reasoning']);
 const LOCAL_ONLY = new Set(['--effort', '--gate-crash-pattern', '--no-baseline', '--link', '--no-install', '-q', '--quiet']);
 const LOCAL_ONLY_WITH_VALUE = new Set(['--effort', '--gate-crash-pattern', '--link']);
 const MAX_ATTEMPTS = 5; // the controller's cap
+// A sandbox has 2 GB per vCPU. gtm's type-check gate is killed for memory at 4 vCPU / 8 GB
+// (dotfiles#73), so it gets 8 vCPU / 16 GB. ANVIL_SANDBOX_VCPUS overrides for any repo.
+const DEFAULT_VCPUS = 4;
+const REPO_VCPUS = { 'vercel/gtm': 8 };
+export const defaultVcpus = (slug) => REPO_VCPUS[String(slug).toLowerCase()] ?? DEFAULT_VCPUS;
 const HOST_PATH = /(?:~\/|\/(?:Users|home|tmp|var|private|workspace|mnt|root|opt)\/)/;
 
 class Local extends Error {}
@@ -129,7 +134,7 @@ export function planGolem({ name, spec, model, cwd, env, args, dispatchId, probe
       teamId: env.VERCEL_TEAM_ID,
       projectId: env.VERCEL_PROJECT_ID,
       ...(ghStsPolicy ? { ghStsPolicy } : {}),
-      vcpus: Number(env.ANVIL_SANDBOX_VCPUS ?? 4),
+      vcpus: Number(env.ANVIL_SANDBOX_VCPUS || defaultVcpus(slug)),
       timeoutMs: Number(env.ANVIL_SANDBOX_TIMEOUT_MS ?? 7_200_000),
       localRepo: repo,
       dispatchId,
