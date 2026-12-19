@@ -161,10 +161,14 @@ these repos the second word only added a turn.
 
 **`~/dev/gtm`**: the user has a standing instruction (2026-11-29): merge
 when the required checks are green and the review is approved, without
-waiting for a reply. The user posts the Slack one-liner to the daily PR
-thread themselves, from your announcement or the Sigil card's copy
-button, and takes on gtm's "do not merge until it is posted" rule; do
-not ask whether it was posted, and do not post it yourself. When you
+waiting for a reply. When you open the PR, post its Slack one-liner
+yourself (2026-12-18) as a reply in today's daily PR thread in
+`#team-gtm-engineering`, through the Slack MCP server (posts show "via
+Pi"). Never start a thread or post a top-level message: if today's
+thread is not there yet, tell the user and do not post. A draft PR
+posts `:pr-draft:`; edit that reply to `:pr:` when the PR is ready.
+The merge waits for the post (gtm's "do not merge until it is posted"
+rule). Put the one-liner and its permalink in your announcement. When you
 announce, start `pr-wait --for checks,review --detach --notify` and run
 the sequence below when it reports ok. A failed check, a request for
 changes, or a comment or question from the user still stops the merge.
