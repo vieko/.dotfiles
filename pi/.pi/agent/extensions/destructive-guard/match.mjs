@@ -391,7 +391,8 @@ export function checkCommand(command, opts = {}, depth = 0) {
  * asks. The one exception: a thread reply (`thread_ts` set) in a channel listed
  * here, which is how PR one-liners reach the gtm daily PR thread.
  */
-const SLACK_REPLY_CHANNELS = new Set([]);
+// #team-gtm-engineering: PR one-liners go in Drew's daily PR thread (2026-12-18).
+const SLACK_REPLY_CHANNELS = new Set(["C090GKXD6NL"]);
 const SLACK_READ = /^slack_(read|search|get|list)_|_draft$/;
 
 function checkSlack(tool, input) {

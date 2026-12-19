@@ -252,6 +252,9 @@ test("slack MCP writes ask; reads, drafts and nothing else pass", () => {
 	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C1", message: "x" }), "slack-write");
 	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C1", thread_ts: "1.2", message: "x" }), "slack-write");
 	assert.equal(slack("mcp__slack__slack_schedule_message", { channel_id: "C1" }), "slack-write");
+	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C090GKXD6NL", thread_ts: "1.2", message: "x" }), null);
+	assert.equal(slack("mcp__slack__slack_send_message", { channel_id: "C090GKXD6NL", message: "x" }), "slack-write");
+	assert.equal(slack("mcp__slack__slack_schedule_message", { channel_id: "C090GKXD6NL", thread_ts: "1.2" }), "slack-write");
 	assert.equal(slack("mcp__slack__slack_add_reaction", {}), "slack-write");
 	assert.equal(checkToolCall("mcp__slack__slack_send_message", {})?.tier, "confirm");
 	assert.equal(slack("mcp__linear__save_issue", {}), null);
