@@ -165,8 +165,12 @@ when the required checks are green and the review is approved, without
 waiting for a reply. When you open the PR, post its Slack one-liner
 yourself (2026-12-18) as a reply in today's daily PR thread in
 `#team-gtm-engineering`, through the Slack MCP server (posts show "via
-Pi"). Never start a thread or post a top-level message: if today's
-thread is not there yet, tell the user and do not post. A draft PR
+Pi"). Read the channel before you decide: when there is no daily
+thread (weekends, holidays), a team member often posts a weekend or
+special PR thread (e.g. `:gtm-eng: Weekend PR thread`, 2026-12-19);
+post there. Never start a thread or post a top-level message: if no
+daily, weekend or special PR thread from today is in the channel, tell
+the user and do not post. A draft PR
 posts `:pr-draft:`; edit that reply to `:pr:` when the PR is ready.
 The merge waits for the post (gtm's "do not merge until it is posted"
 rule). Put the one-liner and its permalink in your announcement. When you
