@@ -18,7 +18,7 @@ Stow individual packages based on your OS and needs:
 
 **Cross-platform (macOS + Linux):**
 ```bash
-stow bash git kitty ghostty tmux nvim starship bat btop lazygit yazi
+stow bash git kitty ghostty nvim starship bat btop lazygit yazi
 ```
 
 **macOS-only:**

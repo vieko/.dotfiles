@@ -20,7 +20,7 @@ Primary packages by platform. The repo also holds many smaller single-purpose
 packages not listed here (e.g. `aws`, `gh`, `gnupg`, `cargo`, `zed`, `picom`,
 `tofi`, GTK/Qt theming); stow what you need.
 
-**Cross-platform packages:** bash, git, kitty, ghostty, tmux, nvim, starship, bat, btop, lazygit, yazi, assets, claude, pi, opencode, fx, agents, slack
+**Cross-platform packages:** bash, git, kitty, ghostty, nvim, starship, bat, btop, lazygit, yazi, assets, claude, pi, opencode, fx, agents, slack
 **macOS-only:** macos, macos-keyboard, aerospace, sketchybar, karabiner, rex (trial; see `docs/rex-assessment.md`)
 **Linux-only:** hypr, waybar, dunst, fuzzel, mako, rofi, sway, i3, polybar, ptyxis (run `ptyxis/setup-ptyxis.sh` once after stowing), rex-server (Rex host over Tailscale; see `docs/rex-assessment.md`)
 
@@ -81,9 +81,9 @@ Details live in `docs/os-configs.md` (git GPG setup script, kitty/ghostty
 `docs/macos.md` (defaults script), and `docs/keybindings.md` (which layer
 owns which modifier, plus `scripts/.scripts/keybind-audit.sh`). Read them
 when bootstrapping a fresh machine, switching OS, or touching the
-kitty/ghostty/macos/aerospace/karabiner/tmux packages or any keybinding.
-Inline gotcha: never hardcode clipboard commands in nvim/tmux configs; both
-auto-detect the OS tool.
+kitty/ghostty/macos/aerospace/karabiner/rex packages or any keybinding.
+Inline gotcha: never hardcode clipboard commands in nvim configs; nvim
+auto-detects the OS tool.
 
 ### Style Guidelines
 

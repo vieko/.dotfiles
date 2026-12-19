@@ -20,7 +20,7 @@ window-padding-color = extend
 window-padding-balance = true
 window-inherit-working-directory = true
 
-# Don't prompt "close this terminal?" when a process (e.g. tmux) is running.
+# Don't prompt "close this terminal?" when a process is running.
 confirm-close-surface = false
 # No size-overlay popup when resizing (noise on tiling WMs; harmless on macOS).
 resize-overlay = never
@@ -75,7 +75,7 @@ clipboard-read = allow
 clipboard-write = allow
 clipboard-trim-trailing-spaces = true
 
-# TMUX INTEGRATION
+# TERM
 # Enable true color support
 term = xterm-ghostty
 

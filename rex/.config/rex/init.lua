@@ -1,5 +1,5 @@
--- Rex config (macOS / phyrexia). Ports the tmux layer: prefix Ctrl+A, then
--- the tmux-pain-control and tmux-sensible keys we use. See
+-- Rex config (macOS / phyrexia). The keys are tmux-style: prefix Ctrl+A,
+-- then the pain-control and sensible plugin keys we used there. See
 -- docs/rex-assessment.md and docs/keybindings-card.md.
 --
 -- Cmd chords stay with the OS and Aerospace, bare Ctrl chords stay with the
@@ -20,10 +20,10 @@ local LAYOUTS = { "even-horizontal", "even-vertical", "main-horizontal", "main-v
 -- Each binding spells out its full key, so `rex keymap` names the line that
 -- made it and a grep for "ctrl+a>x" finds it. Loops cover key families.
 
--- Prefix twice sends a literal Ctrl+A (readline line start, nested tmux).
+-- Prefix twice sends a literal Ctrl+A (readline line start).
 rex.bind("ctrl+a>ctrl+a", "pane.send_key", { key = "ctrl+a" })
 
--- Tabs (tmux windows)
+-- Tabs
 rex.bind("ctrl+a>c", "client.tab.new")
 rex.bind("ctrl+a>n", "client.tab.next")
 rex.bind("ctrl+a>p", "client.tab.previous")
@@ -62,7 +62,7 @@ rex.bind("ctrl+a>shift+'", "pane.split", { direction = "down" }) -- "
 rex.bind("ctrl+a>\\", "split_full", { direction = "right" })
 rex.bind("ctrl+a>shift+-", "split_full", { direction = "down" }) -- _
 
--- Panes: resize one step, or enter resize mode for repeats (tmux -r).
+-- Panes: resize one step, or enter resize mode for repeats.
 for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
   rex.bind("ctrl+a>shift+" .. key, "pane.resize", { direction = dir })
 end
@@ -74,15 +74,15 @@ rex.bind("ctrl+a>z", "pane.zoom")
 rex.bind("ctrl+a>x", "pane.close")
 rex.bind("ctrl+a>shift+1", "pane.move_to_new_tab") -- !
 rex.bind("ctrl+a>f", "pane.float")
-rex.bind("ctrl+a>shift+y", "copy_cwd") -- Y (tmux-yank)
+rex.bind("ctrl+a>shift+y", "copy_cwd") -- Y
 
--- Panes: preset layouts (tmux Space). A named one is in the palette or
+-- Panes: preset layouts. A named one is in the palette or
 -- `rex do layout name=tiled`. See the layout action below.
 rex.bind("ctrl+a>space", "layout", { name = "next" })
 rex.bind("ctrl+a>shift+space", "layout", { name = "previous" })
 
 -- Find, palette, help
--- `[` copy mode as in tmux (vi keys, v/V/C-v select, y yank, q leaves);
+-- `[` copy mode (vi keys, v/V/C-v select, y yank, q leaves);
 -- Find stays on Rex's default Cmd+F.
 rex.bind("ctrl+a>[", "pane.copy_mode.enter")
 rex.bind("ctrl+a>shift+;", "client.palette.toggle") -- :
@@ -135,7 +135,7 @@ end
 rex.action{
   name = "split_full",
   title = "Split Full Width or Height",
-  description = "Split the whole tab, not just the focused pane (tmux split-window -f).",
+  description = "Split the whole tab, not just the focused pane.",
   args = { direction = "string" },
   run = function(ctx, args)
     local horizontal = args.direction == "right" or args.direction == "left"
@@ -154,7 +154,7 @@ rex.action{
 -- blocks in layout order; realize() rebuilds the tab into it with
 -- session.move_block, so every process keeps running.
 
-local MAIN_RATIO = 0.6 -- main pane share (tmux main-pane-width/height)
+local MAIN_RATIO = 0.6 -- main pane share
 
 -- Even chain: each item gets 1/#items of the space along dir.
 local function chain(dir, items, from)
@@ -178,7 +178,7 @@ local function plan(name, n)
     return { dir = outer, ratio = MAIN_RATIO, before = 1, after = chain(inner, range(2, n)) }
   end
   if name == "tiled" then
-    -- tmux's grid: grow rows, then columns, until it fits; fill row by row.
+    -- tmux-style grid: grow rows, then columns, until it fits; fill row by row.
     local rows, cols = 1, 1
     while rows * cols < n do
       rows = rows + 1
@@ -267,7 +267,7 @@ end
 rex.action{
   name = "layout",
   title = "Select Layout",
-  description = "Arrange the tab's tiled panes as a tmux preset, or step through the presets (tmux select-layout / next-layout).",
+  description = "Arrange the tab's tiled panes as a preset layout, or step through the presets.",
   keywords = "layout tiled even horizontal vertical main select next previous arrange",
   args = { name = "string?" },
   run = function(ctx, args)
@@ -294,7 +294,7 @@ rex.action{
 rex.action{
   name = "keys_card",
   title = "Show Keybinding Card",
-  description = "docs/keybindings-card.md in a floating pane (tmux prefix + ?).",
+  description = "docs/keybindings-card.md in a floating pane (prefix + ?).",
   keywords = "keys shortcuts help",
   run = function(ctx)
     local view = check(rex.session.view{})

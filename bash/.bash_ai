@@ -152,7 +152,7 @@ cpick() {
 # the rename keep working until they cycle.
 #
 # If the resolved token is empty (classic symptom: the OP_ENV_HYDRATED
-# sentinel in .bash_profile skipped op-inject in a tmux server that
+# sentinel in .bash_profile skipped op-inject in a shell whose parent
 # predates an env.op change), Claude Code would silently fall back to its
 # OAuth bearer OFF-gateway. Fail loudly instead.
 
@@ -191,10 +191,10 @@ claude() {
     fi
 }
 
-# ==> op-hydrate: load env.op secrets into this shell and, inside tmux, the
-# server's global env so new panes inherit them. Repairs a tmux server seeded
-# by a login shell that raced 1Password at boot. Existing panes still need
-# their own op-hydrate (or a new pane).
+# ==> op-hydrate: load env.op secrets into this shell. Repairs a login shell
+# that raced 1Password at boot. It does not write the Rex cache file of
+# .bash_profile, so other panes that lack the secrets need their own
+# op-hydrate.
 op-hydrate() {
     local out line k v n=0
     out="$(op inject -i "$HOME/.dotfiles/bash/env.op")" || return 1
@@ -206,12 +206,10 @@ op-hydrate() {
             continue
         fi
         export "$k=$v"
-        [[ -n "$TMUX" ]] && tmux set-environment -g "$k" "$v"
         n=$((n + 1))
     done <<< "$out"
     export OP_ENV_HYDRATED=1
-    [[ -n "$TMUX" ]] && tmux set-environment -g OP_ENV_HYDRATED 1
-    echo "op-hydrate: $n keys loaded${TMUX:+ (shell + tmux global env)}"
+    echo "op-hydrate: $n keys loaded"
 }
 
 # ==> unattended mode (walk-away sessions; prefer this over xc*)

@@ -14,8 +14,7 @@
 # hand; primary audience is CHAOS and future hosts). It:
 #   1. verifies the dotfiles claude() wrapper is present (gateway routing is
 #      per-invocation now, never global env)
-#   2. audits shell env / tmux global env / local rc files for
-#      Anthropic-shaped exports and (with --apply) purges the tmux globals
+#   2. audits shell env and local rc files for Anthropic-shaped exports
 #   3. pins defaultProvider + provider-qualified defaultModel in Pi settings
 #   4. registers the gateway in Pi's auth.json via env interpolation
 #      (no secret material written to disk)
@@ -75,19 +74,6 @@ for v in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do
         ADVISORIES=$((ADVISORIES + 1))
     fi
 done
-if command -v tmux &>/dev/null && tmux info &>/dev/null; then
-    TMUX_HITS=$(tmux show-environment -g 2>/dev/null | grep -cE "^ANTHROPIC" || true)
-    if [[ "$TMUX_HITS" -gt 0 ]]; then
-        echo "[WARN] 2/5 tmux: $TMUX_HITS ANTHROPIC_* var(s) in global env (new panes inherit)"
-        POISON=1
-        if [[ $APPLY -eq 1 ]]; then
-            for v in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL; do
-                tmux set-environment -gr "$v" 2>/dev/null || true
-            done
-            echo "[OK]   2/5 tmux: purged ANTHROPIC_* from global env"
-        fi
-    fi
-fi
 RC_HITS=$(grep -rln "export ANTHROPIC" "$HOME/.bashrc.local" "$HOME/.bash_exports.local" \
     "$HOME/.profile.local" 2>/dev/null || true)
 if [[ -n "$RC_HITS" ]]; then
@@ -229,7 +215,7 @@ if [[ $FAILS -eq 0 ]]; then
         echo "       here or use a fresh shell/pane; the doctor cannot fix its parent."
     else
         echo "[DONE] all checks green ($MODE_LABEL). Note: shells/panes opened before"
-        echo "       any tmux purge keep their env until they cycle."
+        echo "       a fix keep their env until they cycle."
     fi
 else
     echo "[DONE] $FAILS item(s) need attention (see WARN/ERROR above)."

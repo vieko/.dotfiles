@@ -482,3 +482,32 @@ What this changes in the rules above:
 - `/restart` in tmux prints the resume command instead of typing it.
 - `remind-at.sh` still has its tmux path for resuming a session; it was
   not part of #77.
+
+## 2026-12-19: tmux is gone from the dotfiles
+
+Decision (Vieko): remove the tmux references that were left. Both
+machines (phyrexia and chaos) run Rex. The entries above stay as they
+were written; where they say "tmux", read them as history.
+
+What this changes in the rules above:
+
+- The `tmux` stow package, `tmux-start.sh`, `tmux-name-window.sh`,
+  `set-default-session-name.sh`, the `summon` alias and the pi
+  `tmux-status` extension are deleted.
+- `remind-at.sh` opens and focuses Rex only. A live session gets focus
+  in its Rex tab. An offline session resumes in a new Rex session. With
+  no Rex server, Resume fails, the reminder stays open, and the message
+  has the command to run by hand. `scripts/.scripts/tests/remind-at.test.mjs`
+  covers these paths with a stand-in `rex`.
+- `/restart` has no tmux case: in a Rex terminal it types the resume
+  command, elsewhere it prints it.
+- "A run that must survive a server restart or update goes in tmux" is
+  withdrawn. Nothing in the dotfiles starts tmux or reads its state.
+- `op-hydrate` loads secrets into the calling shell only;
+  `pi-gateway-doctor.sh` and `keybind-audit.sh` have no tmux step.
+- The keybinding card and `docs/keybindings.md` list the Rex keys in
+  full; they no longer refer to a tmux section.
+
+Not done here: the tmux binary is still installed (Homebrew), and each
+machine keeps its old plugin clones and the `~/.config/tmux` link until
+they are removed by hand.

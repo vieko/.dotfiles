@@ -43,7 +43,6 @@ alias btdc="bluetoothctl disconnect"
 alias vi='NVIM_APPNAME="init.lua" nvim'
 alias vim='NVIM_APPNAME="init.lua" nvim'
 alias demons='NVIM_APPNAME="init.lua" nvim'
-alias summon="~/.config/functions/set-default-session-name.sh"
 
 # APT
 alias apt="sudo apt-get"

@@ -10,7 +10,6 @@ than one layer. Layers, outermost first:
   karabiner  complex_modifications `from` chords, with app scope
   aerospace  [mode.main.binding] in aerospace.toml
   ghostty    keybinds in the ghostty config (global: ones are system-wide)
-  tmux       live `tmux list-keys -T root` (no prefix)
   rex        live `rex keymap` (init.lua) plus app overrides in Rex's
              Shortcuts/shortcuts.json; a sequence counts as its first key.
              Rex's built-in defaults are not readable yet (no CLI lists
@@ -18,7 +17,7 @@ than one layer. Layers, outermost first:
   pi         ~/.pi/agent/keybindings.json overrides
 
 Scope is "global" (fires in every app), "not-terminal" (karabiner unless
-terminals), or "terminal" (tmux/rex/pi/ghostty-local). A chord shared between
+terminals), or "terminal" (rex/pi/ghostty-local). A chord shared between
 a global layer and anything else is a COLLISION; two terminal-scope layers
 sharing a chord is a NOTE (the innermost app wins, which may be intended).
 
@@ -217,35 +216,6 @@ def collect_ghostty():
     return out
 
 
-# --- tmux ---------------------------------------------------------------------
-
-def collect_tmux():
-    out = []
-    try:
-        res = subprocess.run(["tmux", "list-keys", "-T", "root"], capture_output=True, text=True)
-    except Exception:
-        return out
-    if res.returncode != 0:
-        return out
-    for line in res.stdout.splitlines():
-        m = re.match(r"bind-key\s+(?:-r\s+)?-T root\s+(\S+)\s+(.*)", line)
-        if not m or "Mouse" in m.group(1) or "Wheel" in m.group(1):
-            continue
-        key = m.group(1)
-        mods = []
-        while True:
-            if key.startswith("C-"):
-                mods.append("ctrl"); key = key[2:]
-            elif key.startswith("M-"):
-                mods.append("alt"); key = key[2:]
-            elif key.startswith("S-"):
-                mods.append("shift"); key = key[2:]
-            else:
-                break
-        out.append((chord(mods, key), "tmux", m.group(2)[:40], "terminal"))
-    return out
-
-
 # --- rex ----------------------------------------------------------------------
 
 REX_BIN = os.path.join(HOME, "Library/Application Support/com.superlogical.rex/RexServer/"
@@ -313,7 +283,7 @@ def collect_rex():
 
 # --- pi -----------------------------------------------------------------------
 
-# Pi editor defaults that matter for tmux/karabiner overlap (pi docs/keybindings.md).
+# Pi editor defaults that matter for rex/karabiner overlap (pi docs/keybindings.md).
 # Overrides in keybindings.json replace these per action.
 PI_DEFAULTS = {
     "tui.editor.cursorLeft": ["ctrl+b"], "tui.editor.cursorRight": ["ctrl+f"],
@@ -355,7 +325,7 @@ def main():
     show_all = "--all" in sys.argv
     rows = []
     for fn in (collect_macos, collect_karabiner, collect_aerospace,
-               collect_ghostty, collect_tmux, collect_rex, collect_pi):
+               collect_ghostty, collect_rex, collect_pi):
         rows.extend(fn())
 
     by_chord = {}
@@ -382,7 +352,7 @@ def main():
     ctrl_at_os = [(c, e) for c, es in by_chord.items() for e in es
                   if e[2] == "global" and e[0] in ("macos",) and c.startswith("ctrl+")]
     cmd_in_term = [(c, e) for c, es in by_chord.items() for e in es
-                   if e[0] in ("tmux", "rex", "pi") and "cmd+" in c]
+                   if e[0] in ("rex", "pi") and "cmd+" in c]
 
     def dump(title, items):
         print(f"\n== {title} ({len(items)})")

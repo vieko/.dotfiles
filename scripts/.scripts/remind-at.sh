@@ -25,12 +25,13 @@
 #
 # Alert buttons: Resume opens the session and closes the reminder once pi
 # runs. Snooze 1h shows the alert again in an hour. Later (or no answer for
-# 6h) leaves it open in --list. A live session's tmux pane or Rex tab gets
-# focus; an offline session resumes with `pi --session <id>` in a new tmux
-# window (when a tmux client is attached) or a new Rex session, named for the
-# slug, where the queued brief is the first thing it reads. A session
-# with no file to resume gets a new pi session in that window, seeded with the
-# brief. A failed resume leaves the reminder open with its brief.
+# 6h) leaves it open in --list. A live session's Rex tab gets focus; an
+# offline session resumes with `pi --session <id>` in a new Rex session,
+# named for the slug, where the queued brief is the first thing it reads. A
+# session with no file to resume gets a new pi session there, seeded with the
+# brief. A failed resume leaves the reminder open with its brief. Rex is the
+# only terminal this script opens or focuses: without a Rex server, Resume
+# fails and prints the command to run by hand.
 #
 # Large offline session: when the target is offline and its last turn had more
 # than REMIND_FRESH_LIMIT tokens of context (default 100000), the brief is not
@@ -60,15 +61,17 @@ set -euo pipefail
 
 [[ "${OSTYPE:-}" == darwin* ]] || { echo "error: remind-at.sh needs macOS launchd" >&2; exit 2; }
 
-SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")
+# CDPATH= : with CDPATH set, cd to a relative path prints the directory, and
+# the launchd job got a two-line program path that does not exist.
+SELF=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")
 STATE_DIR="$HOME/.local/state/reminders"
 AGENTS_DIR="$HOME/Library/LaunchAgents"
 LOG="$HOME/scratch/logs/reminders.log"
 PIPOST="$HOME/.pi/agent/post/bin/pi-post"
 REGISTRY="$HOME/.pi/agent/post/registry"
 PI_BIN="$HOME/.pi/agent/bin/pi"
-TMUX_BIN=$(command -v tmux 2>/dev/null || echo /opt/homebrew/bin/tmux)
-REX_BIN="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+# REMIND_REX_BIN: a stand-in rex for the tests.
+REX_BIN="${REMIND_REX_BIN:-$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex}"
 REX_APP_ID=com.superlogical.rex
 LABEL_PREFIX="dev.vieko.reminder"
 UID_DOMAIN="gui/$(id -u)"
@@ -94,25 +97,6 @@ on run argv
   return button returned of r
 end run
 OSA
-}
-
-# Prints the tmux pane id whose process is an ancestor of the given pid.
-pane_for_pid() {
-  local p=$1 chain=" "
-  while [[ -n "$p" && "$p" -gt 1 ]]; do chain+="$p "; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
-  "$TMUX_BIN" list-panes -a -F '#{pane_id} #{pane_pid}' 2>/dev/null | while read -r id ppid; do
-    [[ "$chain" == *" $ppid "* ]] && { echo "$id"; break; }
-  done
-}
-
-# Brings the .app that hosts the given tmux client to the front.
-activate_terminal() {
-  local p=$1 comm
-  while [[ -n "$p" && "$p" -gt 1 ]]; do
-    comm=$(ps -o comm= -p "$p")
-    if [[ "$comm" == *.app/Contents/MacOS/* ]]; then /usr/bin/open -a "${comm%%.app/*}.app"; return; fi
-    p=$(ps -o ppid= -p "$p" | tr -d ' ')
-  done
 }
 
 # pi-post sweeps a registry record once its session is offline for 7 days
@@ -180,7 +164,8 @@ rex_show() {
   local sess=$1 window=${2:-} client
   client=$(rex client ls --json 2>/dev/null \
     | "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const c=JSON.parse(d).clients.find(c=>c.info?.kind==="app");if(c)console.log(c.client_id)})' 2>/dev/null) || true
-  /usr/bin/open -b "$REX_APP_ID" || true
+  # A stand-in rex (tests) must not bring the real app to the front.
+  [[ -n "${REMIND_REX_BIN:-}" ]] || /usr/bin/open -b "$REX_APP_ID" || true
   [[ -n "$client" ]] && rex -C "$client" "do" session.select session_id="$sess" ${window:+window_id="$window"} >/dev/null 2>&1
 }
 
@@ -196,7 +181,8 @@ open_pi_rex() {
     | "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).session_id))') || return 1
   [[ "$sess" == session:* ]] || return 1
   echo "$sess"
-  for (( i = 0; i < 40; i++ )); do
+  # REMIND_PI_TRIES: half-second checks before pi counts as not started.
+  for (( i = 0; i < ${REMIND_PI_TRIES:-40}; i++ )); do
     sleep 0.5
     if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null && return 0
     elif (( i >= 8 )); then return 0; fi
@@ -207,33 +193,6 @@ open_pi_rex() {
 reg_live_pid() {
   local pid; pid=$(reg_field "$1" pid) || return 1
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(ps -o comm= -p "$pid")" =~ (pi|node)$ ]] && echo "$pid"
-}
-
-# Opens a named tmux window that runs pi, and waits until pi is up. Args:
-# tmux session, cwd, window name, address to wait for (or ""), pi args...
-# Prints the pane id. Exit 1 when pi does not start.
-open_pi_window() {
-  local tsess=$1 cwd=$2 wname=$3 waddr=$4 path cmd pane i
-  shift 4
-  # tmux gives a window the PATH of the client that creates it, even over
-  # new-window -e, and under launchd that PATH has no node: pi exited 127 and
-  # tmux closed the window at once (2026-10-13). Export the tmux server's
-  # PATH in the command, with the node pinned at schedule time first.
-  path=$("$TMUX_BIN" show-environment -g PATH 2>/dev/null) && path=${path#PATH=} || path=""
-  path="$(dirname "${NODE:-/usr/bin/node}"):${path:-/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
-  # When pi exits, the window keeps a shell, so an error stays on screen.
-  cmd="export PATH=$(printf '%q' "$path"); $(printf '%q ' "$PI_BIN" "$@"); rc=\$?; echo; echo \"[INFO] pi exited (rc=\$rc)\"; exec $(printf '%q' "${SHELL:-/bin/bash}") -l"
-  pane=$("$TMUX_BIN" new-window -P -F '#{pane_id}' -t "$tsess:" -c "$cwd" -n "${wname:0:32}" "$cmd") || return 1
-  "$TMUX_BIN" set-option -w -t "$pane" automatic-rename off 2>/dev/null || true
-  echo "$pane"
-  for (( i = 0; i < 40; i++ )); do
-    sleep 0.5
-    if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null && return 0
-    # No address to watch for a new session: pi is up while the pane's
-    # shell still has a child; after pi exits the shell has none.
-    elif (( i >= 8 )) && /usr/bin/pgrep -P "$("$TMUX_BIN" display -p -t "$pane" '#{pane_pid}')" >/dev/null 2>&1; then return 0; fi
-  done
-  return 1
 }
 
 # Sets T_SID, T_CWD, T_NAME, T_PID (empty when offline) and T_FILE for a
@@ -306,7 +265,7 @@ send_brief() {
 # directory with the target's model, seeded from a file, never from argv
 # (the SentinelOne rule in summon-golem.sh). Exit 0 only when pi is running.
 start_fresh() {
-  local addr=$1 slug=$2 tokens provider model thinking seed where note client cpid tsess pane rsess fresh_sid fresh_addr
+  local addr=$1 slug=$2 tokens provider model thinking seed where note rsess fresh_sid fresh_addr
   local -a args=()
   target_info "$addr" || { echo "$addr matches no session"; return 1; }
   [[ -d "$T_CWD" ]] || { echo "$addr has no cwd"; return 1; }
@@ -329,21 +288,11 @@ start_fresh() {
     { echo "could not make a session id"; return 1; }
   fresh_addr=$("${NODE:-node}" -e 'const c=require("node:crypto");console.log("s-"+c.createHash("sha256").update("session\0"+process.argv[1]).digest("hex").slice(0,12))' "$fresh_sid")
   args+=(--session-id "$fresh_sid" "@$seed" "Do the reminder in the attached file.")
-  read -r _ client cpid tsess < <("$TMUX_BIN" list-clients -F '#{client_activity} #{client_name} #{client_pid} #{session_name}' 2>/dev/null | sort -rn | head -1) || true
-  if [[ -z "$client" ]] && rex_up; then
-    rsess=$(open_pi_rex "$T_CWD" "$slug" "$fresh_addr" "${args[@]}") ||
-      { echo "pi did not start in Rex session $slug; run: cd $T_CWD && pi @$seed"; return 1; }
-    rex_show "$rsess" || true
-    where="Rex session $slug"
-  elif [[ -n "$client" ]]; then
-    pane=$(open_pi_window "$tsess" "$T_CWD" "$slug" "$fresh_addr" "${args[@]}") ||
-      { echo "pi did not start in window $slug${pane:+ ($pane)}; run: cd $T_CWD && pi @$seed"; return 1; }
-    "$TMUX_BIN" switch-client -c "$client" -t "$pane" || true
-    activate_terminal "$cpid"
-    where="window $slug ($pane)"
-  else
-    echo "no attached tmux client and no Rex server; run: cd $T_CWD && pi @$seed"; return 1
-  fi
+  rex_up || { echo "no Rex server; run: cd $T_CWD && pi @$seed"; return 1; }
+  rsess=$(open_pi_rex "$T_CWD" "$slug" "$fresh_addr" "${args[@]}") ||
+    { echo "pi did not start in Rex session $slug; run: cd $T_CWD && pi @$seed"; return 1; }
+  rex_show "$rsess" || true
+  where="Rex session $slug"
   note="Reminder $slug fired while this session was offline with $(( tokens / 1000 ))K tokens of context, so it ran in a new session ($fresh_addr) in $where, not here. Its brief is in $seed. No action is needed in this session; do not do the task of the reminder again."
   printf '%s' "$note" | "${NODE:-node}" "$PIPOST" send --to "$addr" --from "reminder:$slug" >/dev/null 2>&1 || true
   echo "started a new session $fresh_addr in $where; $T_NAME is offline with $(( tokens / 1000 ))K tokens and got a note"
@@ -365,12 +314,12 @@ open_for() {
   resume_session "$TARGET" "$slug"
 }
 
-# Opens the session behind a pi-post address: focuses its pane when it is
-# live, resumes it in a new named window when it is offline, and starts a new
+# Opens the session behind a pi-post address: focuses its Rex tab when it is
+# live, resumes it in a new Rex session when it is offline, and starts a new
 # session with the brief when there is nothing to resume. Exit 0 only when
 # pi is running; otherwise prints the reason and a manual command.
 resume_session() {
-  local addr=$1 slug=${2:-} sid cwd name pid client cpid tsess pane file wname brief rsess rblock rwindow
+  local addr=$1 slug=${2:-} sid cwd name pid file wname brief rsess rblock rwindow
   if [[ -f "$REGISTRY/$addr.json" ]]; then
     sid=$(reg_field "$addr" sessionId) cwd=$(reg_field "$addr" cwd)
     name=$(reg_field "$addr" name || echo "$addr") pid=$(reg_live_pid "$addr" || true)
@@ -380,53 +329,30 @@ resume_session() {
     name=$addr pid=""
   fi
   wname=${slug:-$name}
-  read -r _ client cpid tsess < <("$TMUX_BIN" list-clients -F '#{client_activity} #{client_name} #{client_pid} #{session_name}' 2>/dev/null | sort -rn | head -1) || true
-  if [[ -n "$pid" ]] && [[ -z "$(pane_for_pid "$pid")" ]] && read -r rsess rblock rwindow < <(rex_place_of_pid "$pid") && rex_up; then
+  if [[ -n "$pid" ]]; then
+    rex_up && read -r rsess rblock rwindow < <(rex_place_of_pid "$pid") ||
+      { echo "$name is live but not in a Rex terminal; switch to it by hand"; return 1; }
     rex focus -s "$rsess" "$rblock" >/dev/null 2>&1 || true
     if rex_show "$rsess" "$rwindow"; then echo "focused live session $name in Rex"
     else echo "Rex is in front; live session $name is in Rex session $(rex ls 2>/dev/null | awk -v id="${rsess: -6}" '$NF==id {print $1}') (turn on Remote Control to have it shown)"; fi
     return 0
-  elif [[ -n "$pid" ]]; then
-    pane=$(pane_for_pid "$pid")
-    [[ -n "$pane" && -n "$client" ]] || { echo "$name is live but not in an attached tmux pane or a Rex terminal; switch to it by hand"; return 1; }
-    "$TMUX_BIN" select-window -t "$pane" && "$TMUX_BIN" select-pane -t "$pane" &&
-      "$TMUX_BIN" switch-client -c "$client" -t "$pane" || { echo "tmux could not focus $pane"; return 1; }
-    echo "focused live session $name in pane $pane"
-  else
-    [[ -d "$cwd" ]] || { echo "$addr has no cwd"; return 1; }
-    # Ephemeral sessions register with pi-post but never write a file.
-    [[ -n "$sid" ]] && file=$(find "$HOME/.pi/agent/sessions" -name "*_$sid.jsonl" -print -quit 2>/dev/null)
-    # No attached tmux client: open it in Rex when its server runs.
-    if [[ -z "$client" ]] && rex_up; then
-      if [[ -n "${file:-}" ]]; then
-        rsess=$(open_pi_rex "$cwd" "$wname" "$addr" --session "$file") ||
-          { echo "pi did not start in Rex session $wname; run: cd $cwd && pi --session $sid"; return 1; }
-        echo "resumed offline session $name in Rex session $wname"
-      else
-        [[ -n "$slug" && -s "$STATE_DIR/$slug.txt" ]] || { echo "$name has no session file and no brief to start from"; return 1; }
-        brief="Reminder $slug was for session $name ($addr), which cannot be resumed. Its brief follows."$'\n\n'"$(cat "$STATE_DIR/$slug.txt")"
-        rsess=$(open_pi_rex "$cwd" "$wname" "" "$brief") ||
-          { echo "pi did not start in Rex session $wname; brief: $STATE_DIR/$slug.txt"; return 1; }
-        echo "$name had no session file; started a new session with the brief in Rex session $wname"
-      fi
-      rex_show "$rsess" || true
-      return 0
-    fi
-    [[ -n "$client" ]] || { echo "no attached tmux client and no Rex server; run: cd $cwd && pi --session $sid"; return 1; }
-    if [[ -n "${file:-}" ]]; then
-      pane=$(open_pi_window "$tsess" "$cwd" "$wname" "$addr" --session "$file") ||
-        { echo "pi did not start in window $wname${pane:+ ($pane)}; run: cd $cwd && pi --session $sid"; return 1; }
-      echo "resumed offline session $name in window $wname ($pane)"
-    else
-      [[ -n "$slug" && -s "$STATE_DIR/$slug.txt" ]] || { echo "$name has no session file and no brief to start from"; return 1; }
-      brief="Reminder $slug was for session $name ($addr), which cannot be resumed. Its brief follows."$'\n\n'"$(cat "$STATE_DIR/$slug.txt")"
-      pane=$(open_pi_window "$tsess" "$cwd" "$wname" "" "$brief") ||
-        { echo "pi did not start in window $wname${pane:+ ($pane)}; brief: $STATE_DIR/$slug.txt"; return 1; }
-      echo "$name had no session file; started a new session with the brief in window $wname ($pane)"
-    fi
-    "$TMUX_BIN" switch-client -c "$client" -t "$pane" || true
   fi
-  activate_terminal "$cpid"
+  [[ -d "$cwd" ]] || { echo "$addr has no cwd"; return 1; }
+  # Ephemeral sessions register with pi-post but never write a file.
+  [[ -n "$sid" ]] && file=$(find "$HOME/.pi/agent/sessions" -name "*_$sid.jsonl" -print -quit 2>/dev/null)
+  rex_up || { echo "no Rex server; run: cd $cwd && pi --session $sid"; return 1; }
+  if [[ -n "${file:-}" ]]; then
+    rsess=$(open_pi_rex "$cwd" "$wname" "$addr" --session "$file") ||
+      { echo "pi did not start in Rex session $wname; run: cd $cwd && pi --session $sid"; return 1; }
+    echo "resumed offline session $name in Rex session $wname"
+  else
+    [[ -n "$slug" && -s "$STATE_DIR/$slug.txt" ]] || { echo "$name has no session file and no brief to start from"; return 1; }
+    brief="Reminder $slug was for session $name ($addr), which cannot be resumed. Its brief follows."$'\n\n'"$(cat "$STATE_DIR/$slug.txt")"
+    rsess=$(open_pi_rex "$cwd" "$wname" "" "$brief") ||
+      { echo "pi did not start in Rex session $wname; brief: $STATE_DIR/$slug.txt"; return 1; }
+    echo "$name had no session file; started a new session with the brief in Rex session $wname"
+  fi
+  rex_show "$rsess" || true
 }
 
 # Prints pending, "snoozed to HH:MM", or open.
@@ -584,7 +510,7 @@ while [[ $# -gt 0 ]]; do
     --to) to=${2:?--to needs a value}; shift 2 ;;
     --title) title=${2:?--title needs a value}; shift 2 ;;
     --ask) ask=${2:?--ask needs a value}; shift 2 ;;
-    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     --) shift; break ;;
     -*) die "unknown flag $1" ;;
     *) break ;;

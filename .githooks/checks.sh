@@ -4,8 +4,9 @@
 #
 # Usage: .githooks/checks.sh [--typecheck]
 #
-#   always       destructive-guard, tab-title, session-audit, golem-lane and
-#                construct-term unit tests;
+#   always       destructive-guard, tab-title, session-audit, golem-lane,
+#                construct-term and remind-at unit tests (remind-at: macOS
+#                only, skipped elsewhere);
 #                verbs.json in sync with the Claude settings.base.json
 #   --typecheck  also pi-typecheck.sh on this checkout's extensions only
 #                (no ~/dev repos), against PI_VERSION or `pi --version`
@@ -36,6 +37,7 @@ step "tab-title tests" node --experimental-strip-types --test pi/.pi/agent/tests
 step "session-audit tests" node --test agents/.agents/skills/session-audit/scripts/*.test.mjs
 step "golem lane tests" node --test scripts/sandbox/golem-request.test.mjs
 step "construct-term tests" node --test scripts/.scripts/tests/construct-term.test.mjs
+step "remind-at tests" node --test scripts/.scripts/tests/remind-at.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
 
 if [[ "${1:-}" == "--typecheck" ]]; then

@@ -6,8 +6,8 @@
 #                                shutdown (default)
 #   pi-halted.sh --tsv           the same, tab-separated, for scripts
 #   pi-halted.sh --resume <addr|all> [...]
-#                                resume them: each opens in a Rex session (or
-#                                a tmux window), as reminders do
+#                                resume them: each opens in a Rex session,
+#                                as reminders do
 #   pi-halted.sh --alert         one alert listing them, with a choice of
 #                                which to resume; once per boot (login job)
 #   pi-halted.sh --install       install the login job (LaunchAgent)
