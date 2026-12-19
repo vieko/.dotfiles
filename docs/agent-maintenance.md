@@ -351,7 +351,8 @@ fallback) on the dispatch line and a `kind=golem-result ... lane= exit=
 passed=` line on every exit. `--sandbox` refuses instead of falling back;
 `--local` skips the sandbox. Generated requests set `rebuildSnapshot: true`
 (a repo with no exact or near snapshot gets one built on first use),
-`vcpus` from `ANVIL_SANDBOX_VCPUS` (default 4) and `timeoutMs` from
+`vcpus` from `ANVIL_SANDBOX_VCPUS` (default 4, and 8 for vercel/gtm: its
+type-check gate is killed for memory at 4 vCPU / 8 GB) and `timeoutMs` from
 `ANVIL_SANDBOX_TIMEOUT_MS` (default 2 hours). The controller still refuses
 some runs after dispatch starts (an exit 4 before any sandbox spend); the
 ping quotes why, and the summoner reruns with `--local`. It runs the controller in
@@ -527,6 +528,20 @@ records are staged and imported to `$XDG_STATE_HOME/anvil/<repo-bucket>/` (or
 unsafe paths, archive links, and record collisions retain the downloaded
 artifacts but block successful handoff. A green remote gate remains a review
 claim, not approval to integrate.
+
+The controller starts anvil detached and waits for its exit code with
+requests of at most 20 seconds, one after the other (dotfiles#73); no request
+lasts for the whole run, and a failed one is logged with its error code and
+retried. The wait is a `wait` request with a short limit: the Sandbox API
+reports a detached command's exit code only to a wait request. The shell in
+the sandbox writes `anvil.log` and `anvil-result.json`, so they have partial
+content when a run has no verdict. The API kills anvil at the run budget
+(sandbox lifetime less the five-minute reserve); the exit code is then 137. A void run keeps its work: when the patch and the
+records arrive they are imported as for a green run, and the exit status
+stays `2`. `handoff-result.json` then has the cause in `voidReason` (the
+controller's error, the interrupt, the budget, or anvil's own reason) and
+`anvilRunning`: whether anvil was still running when the controller gave up
+(`null` when no poll answered).
 
 If the controller dies, do not redispatch automatically. Read
 `manifest.json` for the dispatch ID, sandbox ID (when recorded), fork SHA,

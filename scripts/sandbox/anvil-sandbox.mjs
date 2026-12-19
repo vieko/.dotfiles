@@ -5,6 +5,7 @@ import os from 'node:os';
 import fsNative from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getVercelOidcToken } from '@vercel/oidc';
 import { findSnapshot, listSnapshots, repoSlug } from './snapshot-registry.mjs';
 import { deltaFetchCommand, detectPackageManager } from './snapshot-toolchain.mjs';
@@ -29,6 +30,28 @@ export function anvilRefreshCommand(from, to) {
 }
 const SHA_RE = /^[0-9a-f]{40}$/i;
 const COLLECTION_RESERVE_MS = 5 * 60_000;
+// anvil runs detached and is polled (dotfiles#73): each request is short, and a failed one is retried.
+// A poll is a wait of at most POLL_WAIT_MS: the API reports an exit code only to a wait request.
+const POLL_WAIT_MS = 20_000;
+const POLL_INTERVAL_MS = 20_000;
+const CHECK_WAIT_MS = 5_000;
+const BEAT_INTERVAL_MS = 5 * 60_000;
+// $0 is "anvil"; the arguments stay separate words. The shell writes both files, so they exist
+// with partial content when the controller loses the run.
+const ANVIL_WRAPPER = 'exec anvil "$@" > /tmp/anvil-result.json 2> /tmp/anvil.log';
+const ARTIFACTS = [['/tmp/golem.patch','golem.patch'], ['/tmp/anvil-state.tgz','anvil-state.tgz'], ['/tmp/anvil.log','anvil.log'], ['/tmp/anvil-result.json','anvil-result.json'], ['/tmp/timings.json','timings.json']];
+// anvil's own output: text from the sandbox, so it is sanitized on the way to the artifact directory.
+const TEXT_ARTIFACTS = new Set(['anvil.log', 'anvil-result.json']);
+const describeError = e => `${e?.message ?? e}${e?.cause?.code ?? e?.code ? ` (${e?.cause?.code ?? e.code})` : ''}`;
+/**
+ * Wait for a detached command for at most `ms`. Resolves to { exitCode } when it exited and to
+ * null when it is still running at the end of the wait; any other failure rejects.
+ */
+export async function waitBriefly(command, ms, signal) {
+  const timeout = AbortSignal.timeout(ms);
+  try { return { exitCode: (await command.wait({ signal: signal ? AbortSignal.any([timeout, signal]) : timeout })).exitCode }; }
+  catch (e) { if (timeout.aborted && !signal?.aborted) return null; throw e; }
+}
 const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 const safeName = (s) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(s) && !s.includes('..');
 
@@ -72,16 +95,72 @@ const sanitize = (x, secrets) => {
   return s;
 };
 
+/**
+ * Wait for a detached command's exit code with short requests until it exits (dotfiles#73).
+ * Returns the exit code, or null when the controller is interrupted. A failed request is logged
+ * with its error code and retried; the wait ends with an error one interval after the budget,
+ * so the last poll sees the exit code of the API's kill at the budget.
+ */
+export async function pollForExit({ sdk, sandbox, command, startedAt, budgetMs, clock, sleep, say, onRunning, label = 'anvil' }) {
+  const elapsed = () => `${Math.round((clock.now().getTime() - startedAt) / 1000)}s`;
+  const deadline = startedAt + budgetMs + POLL_INTERVAL_MS;
+  let failures = 0, lastBeat = startedAt;
+  while (!clock.isInterrupted?.()) {
+    const t = clock.now().getTime();
+    if (t >= deadline) throw new Error(`run budget of ${Math.round(budgetMs / 1000)}s ended with no exit code from ${label}${failures ? ` (the last ${failures} polls failed)` : ''}`);
+    if (t - lastBeat >= BEAT_INTERVAL_MS) { say(`${label} running (t+${elapsed()})`); lastBeat = t; }
+    try {
+      const done = await sdk.waitCommand(sandbox, command, Math.min(POLL_WAIT_MS, deadline - t), clock.signal);
+      failures = 0;
+      if (done) return done.exitCode;
+      onRunning?.();
+    } catch (e) {
+      if (clock.isInterrupted?.()) break;
+      failures++;
+      say(`${label} poll failed (${failures} in a row, t+${elapsed()}): ${describeError(e)}; retrying`);
+      await sleep(Math.min(POLL_INTERVAL_MS, Math.max(0, deadline - clock.now().getTime())));
+    }
+  }
+  return null;
+}
+
 /** All orchestration is injectable; only main() binds host and SDK effects. */
 export async function runController(requestPath, effects) {
   const { sdk, fs, git, exec, clock, log, credentials, snapshots } = effects;
   let req, secrets = [], sandbox, exitCode = 4, dispatched = false, collected = false, worktreesBefore = [];
-  const state = { sandboxId: null, stopStatus: 'not-started', retrievalStatus: 'not-started', importStatus: 'not-started', branch: null, worktree: null, remoteWorktree: null, artifactDir: null, verdict: 'inconclusive', stopError: null };
+  let anvilCommand = null, anvilExit = null, controllerVoidReason = null;
+  // anvilRunning: true or false as last seen before the sandbox stops; null when no poll answered.
+  const state = { sandboxId: null, stopStatus: 'not-started', retrievalStatus: 'not-started', importStatus: 'not-started', branch: null, worktree: null, remoteWorktree: null, artifactDir: null, verdict: 'inconclusive', voidReason: null, anvilRunning: null, anvilExitCode: null, stopError: null };
   const pendingLogs = [];
   const say = (message) => {
     const safe = sanitize(message, secrets);
     log(safe);
     if (state.artifactDir) pendingLogs.push(fs.appendFile(path.join(state.artifactDir, 'controller.log'), `${safe}\n`).catch(() => {}));
+  };
+  const sleep = clock.sleep ?? (ms => delay(ms, undefined, { signal: clock.signal }).catch(() => {}));
+  const fetched = new Set();
+  const retrieve = async (remote, local) => {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const b = await sdk.readFileToBuffer(sandbox, { path: remote });
+        if (!b) throw new Error('empty transfer');
+        await fs.writeFile(path.join(state.artifactDir, local), TEXT_ARTIFACTS.has(local) ? sanitize(String(b), secrets) : b);
+        fetched.add(local);
+        return;
+      } catch (e) { lastError = e; }
+    }
+    throw lastError;
+  };
+  // Before collection and the stop: is anvil still running in a sandbox whose run has no verdict?
+  const checkAnvil = async () => {
+    if (!anvilCommand || anvilExit !== null) return;
+    try {
+      const done = await sdk.waitCommand(sandbox, anvilCommand, CHECK_WAIT_MS);
+      state.anvilRunning = !done;
+      if (done) state.anvilExitCode = done.exitCode;
+    } catch {}
+    say(state.anvilRunning === true ? 'anvil was still running when the controller gave up' : state.anvilRunning === false ? `anvil had exited (${state.anvilExitCode}) when the controller gave up` : 'no answer on whether anvil was still running');
   };
   try {
     const raw = await fs.readFile(requestPath, 'utf8');
@@ -300,43 +379,68 @@ export async function runController(requestPath, effects) {
     const anvilArgs = ['run', remoteSpec, '-C', remoteRepo, '--model', req.model, '-v', '--reasoning', '--json', '--from', req.forkSha, '--gate-timeout', req.gateTimeout, ...(req.maxAttempts !== undefined ? ['--max-attempts', String(req.maxAttempts)] : []), ...req.gate.flatMap(x => ['--verify', x]), ...req.scopes.flatMap(x => ['--scope', x]), ...req.contracts.flatMap(x => ['--contract', `.anvil-input/${path.basename(x)}`])];
     let runError;
     const anvilStartedAt = clock.now().getTime();
+    const sinceStart = () => `${Math.round((clock.now().getTime() - anvilStartedAt) / 1000)}s`;
     try {
-      const r = await runRemote('anvil', anvilArgs, { env: { CI: '1', GIT_TERMINAL_PROMPT: '0', AI_GATEWAY_API_KEY: 'brokered-by-sandbox-firewall' }, timeout: runBudgetMs, signal: clock.signal });
-      const result = await r.output('stdout').catch(() => '');
-      const err = await r.output('stderr').catch(() => '');
-      const safeResult=sanitize(String(result),secrets), safeErr=sanitize(String(err),secrets);
-      await fs.writeFile(path.join(state.artifactDir, 'anvil-result.json'), safeResult);
-      await fs.writeFile(path.join(state.artifactDir, 'anvil.log'), safeErr);
-      await sdk.writeFiles(sandbox, [{ path: '/tmp/anvil-result.json', content: safeResult }, { path: '/tmp/anvil.log', content: safeErr }]);
-      let parsed; try { parsed = JSON.parse(safeResult); } catch { parsed = null; }
-      state.verdict = clock.isInterrupted?.() ? 'void' : parsed?.passed === true && r.exitCode === 0 ? 'green' : parsed?.passed === false || r.exitCode === 1 ? 'red' : 'void';
-      exitCode = state.verdict === 'green' ? 0 : state.verdict === 'red' ? 1 : 2;
-      phase('anvil');
+      // dotfiles#73: one HTTP call held for the whole run fails when anvil is quiet (the API
+      // closes the stream after 360 s and the SDK's long poll hits a 300 s header timeout). Start
+      // anvil detached, let the shell write its output in the sandbox, and wait for the exit code
+      // with short requests. The API kills the command at timeoutMs.
+      anvilCommand = await sdk.runCommand(sandbox, { cmd: 'bash', args: ['-c', ANVIL_WRAPPER, 'anvil', ...anvilArgs], env: { CI: '1', GIT_TERMINAL_PROMPT: '0', AI_GATEWAY_API_KEY: 'brokered-by-sandbox-firewall' }, detached: true, timeoutMs: runBudgetMs, signal: clock.signal });
+      anvilExit = await pollForExit({ sdk, sandbox, command: anvilCommand, startedAt: anvilStartedAt, budgetMs: runBudgetMs, clock, sleep, say, onRunning: () => { state.anvilRunning = true; } });
+      if (anvilExit === null) {
+        state.verdict = 'void'; exitCode = 2; controllerVoidReason = `controller interrupted after ${sinceStart()}`;
+        say(controllerVoidReason);
+      } else {
+        state.anvilRunning = false; state.anvilExitCode = anvilExit;
+        let parsed = null;
+        try { await retrieve('/tmp/anvil-result.json', 'anvil-result.json'); await retrieve('/tmp/anvil.log', 'anvil.log'); } catch {}
+        try { parsed = JSON.parse(await fs.readFile(path.join(state.artifactDir, 'anvil-result.json'), 'utf8')); } catch {}
+        state.verdict = clock.isInterrupted?.() ? 'void' : parsed?.passed === true && anvilExit === 0 ? 'green' : parsed?.passed === false || anvilExit === 1 ? 'red' : 'void';
+        exitCode = state.verdict === 'green' ? 0 : state.verdict === 'red' ? 1 : 2;
+        if (state.verdict === 'void' && clock.isInterrupted?.()) controllerVoidReason = `controller interrupted after ${sinceStart()}`;
+        else if (state.verdict === 'void' && !parsed?.voidReason) controllerVoidReason = clock.now().getTime() - anvilStartedAt >= runBudgetMs
+          ? `run budget of ${Math.round(runBudgetMs / 1000)}s ended and the sandbox killed anvil (exit ${anvilExit})`
+          : `anvil exited ${anvilExit} without a passed or failed result`;
+        phase('anvil');
+      }
     } catch (e) {
-      runError = e; state.verdict = 'void'; exitCode = dispatched ? 2 : 4; say(`run error: ${e.message}`);
+      runError = e; state.verdict = 'void'; exitCode = dispatched ? 2 : 4;
+      controllerVoidReason = `run error: ${describeError(e)} after ${sinceStart()}`;
+      say(controllerVoidReason);
     }
+    await checkAnvil();
     await sdk.writeFiles(sandbox, [{ path: '/tmp/timings.json', content: JSON.stringify({ anvilMs: clock.now().getTime() - anvilStartedAt, completedAt: clock.now().toISOString() }) }]);
     state.remoteWorktree = await discoverRemoteWorktree(sandbox, remoteRepo, worktreesBefore, sdk);
     manifest.remoteWorktree = state.remoteWorktree;
     await fs.writeFile(path.join(state.artifactDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    // After a run error or an interrupt there is no exit code. anvil's two output files may then
+    // be absent; that must not block the patch and the records (dotfiles#73).
+    const runIncomplete = anvilExit === null;
     try {
       const retrievalErrors = [];
       try {
         const collect = await output('bash', ['-lc', `set -e; cd ${q(state.remoteWorktree ?? remoteRepo)}; idx=/tmp/golem-index-$$; trap 'rm -f "$idx"' EXIT; GIT_INDEX_FILE=$idx git read-tree ${q(req.forkSha)}; GIT_INDEX_FILE=$idx git add -A; GIT_INDEX_FILE=$idx git diff --cached --binary ${q(req.forkSha)} -- . ':!.anvil-input' > /tmp/golem.patch; tar -czf /tmp/anvil-state.tgz -C ${q(home)} .anvil 2>/dev/null || true; test -f /tmp/timings.json || printf '{"collectionPending":true}' > /tmp/timings.json`], true);
         if (collect.code !== 0) retrievalErrors.push(`remote collection command exit ${collect.code}`);
       } catch (e) { retrievalErrors.push(`remote collection command: ${e.message}`); }
-      for (const [remote, local] of [['/tmp/golem.patch','golem.patch'], ['/tmp/anvil-state.tgz','anvil-state.tgz'], ['/tmp/anvil.log','anvil.log'], ['/tmp/anvil-result.json','anvil-result.json'], ['/tmp/timings.json','timings.json']]) {
-        let lastError;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try { const b = await sdk.readFileToBuffer(sandbox, { path: remote }); if (!b) throw new Error('empty transfer'); await fs.writeFile(path.join(state.artifactDir, local), b); lastError = null; break; }
-          catch (e) { lastError = e; }
+      for (const [remote, local] of ARTIFACTS) {
+        // anvil's output was read when anvil exited; it is final.
+        if (fetched.has(local)) continue;
+        try { await retrieve(remote, local); }
+        catch (e) {
+          if (runIncomplete && TEXT_ARTIFACTS.has(local)) {
+            await fs.writeFile(path.join(state.artifactDir, local), '');
+            say(`${local} is not available after the incomplete run (${e.message}); continuing without it`);
+            continue;
+          }
+          retrievalErrors.push(`${local}: ${e.message}`); say(`artifact retrieval failed (${local}): ${e.message}`);
         }
-        if (lastError) { retrievalErrors.push(`${local}: ${lastError.message}`); say(`artifact retrieval failed (${local}): ${lastError.message}`); }
       }
       state.retrievalStatus = retrievalErrors.length ? `failed: ${retrievalErrors.join('; ')}` : 'complete';
       collected = true;
       if (retrievalErrors.length && exitCode === 0) exitCode = 3;
     } catch (e) { state.retrievalStatus = `failed: ${e.message}`; if (exitCode === 0) exitCode = 3; say(`collection incomplete: ${e.message}`); }
+    // A void run keeps its work: the patch goes to the golem worktree and the records to the
+    // local bucket; the verdict and the exit code do not change.
     if (state.retrievalStatus === 'complete') {
       try { await importArtifacts({ req, state, fs, git, exec, artifactDir: state.artifactDir, clock, say }); state.importStatus = 'complete'; }
       catch (e) { state.importStatus = `failed: ${e.message}`; if (exitCode === 0) exitCode = 3; say(`import failed: ${e.message}`); }
@@ -344,9 +448,11 @@ export async function runController(requestPath, effects) {
     if (runError && exitCode === 0) exitCode = 2;
   } catch (e) {
     say(`controller error: ${e?.stack ?? e}`);
+    controllerVoidReason ??= `controller error: ${describeError(e)}`;
     if (exitCode !== 3) exitCode = dispatched ? state.verdict === 'green' ? 3 : state.verdict === 'red' ? 1 : 2 : 4;
     if (sandbox && !collected) {
-      try { await collectPartial(sandbox, state, fs, say, sdk, req); collected = true; }
+      await checkAnvil();
+      try { await collectPartial(sandbox, state, fs, say, sdk, req, secrets); collected = true; }
       catch (collectError) { state.retrievalStatus = `failed: ${collectError.message}`; }
       if (state.retrievalStatus === 'complete' && req && state.artifactDir) {
         try { await importArtifacts({ req, state, fs, git, exec, artifactDir: state.artifactDir, clock, say }); state.importStatus = 'complete'; }
@@ -362,7 +468,10 @@ export async function runController(requestPath, effects) {
       try {
         await Promise.all(pendingLogs);
         let runResult = {}; try { runResult = JSON.parse(await fs.readFile(path.join(state.artifactDir, 'anvil-result.json'), 'utf8')); } catch {}
-        await fs.writeFile(path.join(state.artifactDir, 'handoff-result.json'), JSON.stringify({ exitCode, passed: state.verdict === 'green' ? true : state.verdict === 'red' ? false : null, verdict: state.verdict, voidReason: runResult.voidReason ?? (state.verdict === 'void' ? 'controller interrupted or result inconclusive' : null), attempts: runResult.attempts ?? null, cost: runResult.cost ?? runResult.usage?.cost ?? null, timeoutMs: req.timeoutMs, provenance: { repoUrl: req.repoUrl, forkSha: req.forkSha, snapshotId: state.snapshotId ?? req.snapshotId, dispatchId: req.dispatchId, summonerAddress: req.summonerAddress ?? clock.env?.ANVIL_SUMMONER_ADDRESS ?? null }, ...state }, null, 2));
+        // The controller's own reason first: it says why there is no verdict; anvil's is for its own void.
+        const noVerdict = state.verdict !== 'green' && state.verdict !== 'red';
+        state.voidReason = (noVerdict ? controllerVoidReason : null) ?? runResult.voidReason ?? (noVerdict ? 'result inconclusive' : null);
+        await fs.writeFile(path.join(state.artifactDir, 'handoff-result.json'), JSON.stringify({ exitCode, passed: state.verdict === 'green' ? true : state.verdict === 'red' ? false : null, verdict: state.verdict, attempts: runResult.attempts ?? null, cost: runResult.cost ?? runResult.usage?.cost ?? null, timeoutMs: req.timeoutMs, provenance: { repoUrl: req.repoUrl, forkSha: req.forkSha, snapshotId: state.snapshotId ?? req.snapshotId, dispatchId: req.dispatchId, summonerAddress: req.summonerAddress ?? clock.env?.ANVIL_SUMMONER_ADDRESS ?? null }, ...state }, null, 2));
       } catch (e) { say(`handoff result write failed: ${e.message}`); }
     }
   }
@@ -386,18 +495,18 @@ async function assertRegularContained(fs, base, file, label) {
   for (const part of rel.split(path.sep)) { cursor = path.join(cursor, part); const st = await fs.lstat(cursor); if (st.isSymbolicLink()) throw new Error(`${label} path contains a symlink: ${cursor}`); }
   const st = await fs.lstat(file); if (!st.isFile()) throw new Error(`${label} must be a regular file: ${file}`);
 }
-async function collectPartial(sandbox, state, fs, log, sdk, req) {
+async function collectPartial(sandbox, state, fs, log, sdk, req, secrets = []) {
   const repo = `${REMOTE_HOME}/repo`;
   let discoveryFailed=false;
   try { state.remoteWorktree = await discoverRemoteWorktree(sandbox, repo, [], sdk); }
   catch(e) { discoveryFailed=true; state.remoteWorktree=repo; log(`remote worktree discovery failed: ${e.message}`); }
   try {
-    const r = await sdk.runCommand(sandbox, { cmd: 'bash', args: ['-lc', `if [ -d ${q(state.remoteWorktree+'/.git')} ] || [ -f ${q(state.remoteWorktree+'/.git')} ]; then cd ${q(state.remoteWorktree)}; idx=/tmp/golem-index-$$; trap 'rm -f "$idx"' EXIT; GIT_INDEX_FILE=$idx git read-tree ${q(req.forkSha)} && GIT_INDEX_FILE=$idx git add -A && GIT_INDEX_FILE=$idx git diff --cached --binary ${q(req.forkSha)} -- . ':!.anvil-input' > /tmp/golem.patch; fi; tar -czf /tmp/anvil-state.tgz -C ${REMOTE_HOME} .anvil 2>/dev/null || true; : > /tmp/anvil.log; : > /tmp/anvil-result.json; test -f /tmp/timings.json || printf '{"collectionPending":true}' > /tmp/timings.json`] });
+    const r = await sdk.runCommand(sandbox, { cmd: 'bash', args: ['-lc', `if [ -d ${q(state.remoteWorktree+'/.git')} ] || [ -f ${q(state.remoteWorktree+'/.git')} ]; then cd ${q(state.remoteWorktree)}; idx=/tmp/golem-index-$$; trap 'rm -f "$idx"' EXIT; GIT_INDEX_FILE=$idx git read-tree ${q(req.forkSha)} && GIT_INDEX_FILE=$idx git add -A && GIT_INDEX_FILE=$idx git diff --cached --binary ${q(req.forkSha)} -- . ':!.anvil-input' > /tmp/golem.patch; fi; tar -czf /tmp/anvil-state.tgz -C ${REMOTE_HOME} .anvil 2>/dev/null || true; touch /tmp/anvil.log /tmp/anvil-result.json; test -f /tmp/timings.json || printf '{"collectionPending":true}' > /tmp/timings.json`] });
     await r.output('both');
   } catch (e) { log(`remote partial collection preparation failed: ${e.message}`); }
   let complete = true;
-  for (const [remote, local] of [['/tmp/golem.patch','golem.patch'], ['/tmp/anvil-state.tgz','anvil-state.tgz'], ['/tmp/anvil.log','anvil.log'], ['/tmp/anvil-result.json','anvil-result.json'], ['/tmp/timings.json','timings.json']]) {
-    try { const b = await sdk.readFileToBuffer(sandbox, { path: remote }); if (b) await fs.writeFile(path.join(state.artifactDir, local), b); else complete = false; }
+  for (const [remote, local] of ARTIFACTS) {
+    try { const b = await sdk.readFileToBuffer(sandbox, { path: remote }); if (b) await fs.writeFile(path.join(state.artifactDir, local), TEXT_ARTIFACTS.has(local) ? sanitize(String(b), secrets) : b); else complete = false; }
     catch (e) { complete = false; log(`partial collection ${local}: ${e.message}`); }
   }
   state.retrievalStatus = complete && !discoveryFailed ? 'complete' : 'partial';
@@ -407,8 +516,9 @@ async function importArtifacts({ req, state, fs, git, exec, artifactDir, clock, 
   const patchPath = path.join(artifactDir, 'golem.patch');
   const patch = await fs.readFile(patchPath, 'utf8');
   validatePatch(patch);
-  await git.applyCheck(state.worktree, patchPath);
-  await git.apply(state.worktree, patchPath);
+  // git refuses an empty patch. A run with no verdict often has none; its records still import.
+  if (!patch.trim() && state.verdict !== 'green') say('patch is empty; nothing to apply');
+  else { await git.applyCheck(state.worktree, patchPath); await git.apply(state.worktree, patchPath); }
   const archive = path.join(artifactDir, 'anvil-state.tgz');
   const stage = path.join(artifactDir, 'staging');
   await fs.mkdir(stage, { recursive: false });
@@ -529,6 +639,7 @@ async function main() {
   const sdk = {
     create: opts => Sandbox.create(opts),
     runCommand: (sb, opts) => sb.runCommand(opts),
+    waitCommand: (sb, command, ms, signal) => waitBriefly(command, ms, signal),
     setNetworkPolicy: (sb, policy) => sb.updateNetworkPolicy(policy),
     writeFiles: (sb, files) => sb.writeFiles(files),
     readFileToBuffer: (sb, opts) => sb.readFileToBuffer(opts),

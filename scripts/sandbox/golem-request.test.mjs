@@ -31,6 +31,16 @@ test('a gtm run with a gate goes to the sandbox', () => {
   assert.equal(p.request.rebuildSnapshot, true);
 });
 
+test('vercel/gtm gets 8 vCPU by default, other repos 4, and ANVIL_SANDBOX_VCPUS overrides both', () => {
+  const gate = ['--verify', 'pnpm test'];
+  assert.equal(plan(gate).request.vcpus, 8);
+  assert.equal(plan(gate, { origin: () => 'https://github.com/Vercel/GTM.git' }, { ANVIL_SANDBOX_GH_STS_REPOS: 'Vercel/GTM' }).request.vcpus, 8);
+  assert.equal(plan(gate, { origin: () => 'https://github.com/vieko/anvil.git' }).request.vcpus, 4);
+  assert.equal(plan(gate, {}, { ANVIL_SANDBOX_VCPUS: '4' }).request.vcpus, 4);
+  assert.equal(plan(gate, { origin: () => 'https://github.com/vieko/anvil.git' }, { ANVIL_SANDBOX_VCPUS: '16' }).request.vcpus, 16);
+  assert.equal(plan(gate, {}, { ANVIL_SANDBOX_VCPUS: '' }).request.vcpus, 8);
+});
+
 test('no gate falls back with a reason', () => {
   const p = plan(['--scope', 'apps/index/']);
   assert.equal(p.lane, 'local');

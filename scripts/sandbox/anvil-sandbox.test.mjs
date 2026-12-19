@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { runController, validateRequest, anvilBucket, anvilRefreshCommand, hostGit, credentialExpiryMessage } from './anvil-sandbox.mjs';
+import { runController, validateRequest, anvilBucket, anvilRefreshCommand, hostGit, credentialExpiryMessage, waitBriefly } from './anvil-sandbox.mjs';
 
 // snapshotId and ghStsPolicy are optional (anvil#63); their own tests live below this loop.
 const keys=['repoUrl','forkSha','specPath','gate','scopes','contracts','model','teamId','projectId','vcpus','timeoutMs','localRepo','dispatchId'];
@@ -14,6 +14,9 @@ const OIDC='OIDC_TOKEN_marker';
 const GH='GH_STS_TOKEN_marker';
 const sha='a'.repeat(40);
 const execFileAsync=promisify(execFile);
+// anvil starts as: bash -c '<wrapper>' anvil <anvil args...>, detached.
+const isAnvil=c=>c[0]==='remote'&&c[1].detached===true&&c[1].cmd==='bash'&&c[1].args[2]==='anvil';
+const CONTROLLER=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'anvil-sandbox.mjs');
 const SUMMONER=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../.scripts/summon-golem.sh');
 async function fixture(options={}) {
   const root=await fsNative.mkdtemp(path.join(os.tmpdir(),'anvil-sandbox-test-'));
@@ -22,13 +25,15 @@ async function fixture(options={}) {
   const req={repoUrl:'https://github.com/acme/repo.git',forkSha:sha,specPath:'spec.md',gate:['npm test'],scopes:['src/**'],contracts:[],model:'luna',snapshotId:'snapshot-approved',teamId:'team-test',projectId:'project-test',ghStsPolicy:'vieko-constructs-development',vcpus:2,timeoutMs:600000,localRepo:repo,dispatchId:'dispatch-123',summonerAddress:'session-address',...(options.req??{})};
   await fsNative.writeFile(path.join(root,'spec.md'),'spec contents\n');
   const request=path.join(root,'request.json'); await fsNative.writeFile(request,JSON.stringify(req));
-  const calls=[]; let runNumber=0; let interruptedNow=false;
+  const calls=[]; let runNumber=0; let interruptedNow=false; let polls=0; let nowMs=Date.parse('2026-01-01T00:00:00Z');
+  const anvilExit=options.anvilExit??(options.verdict==='red'?1:0);
   const sandbox={name:'sandbox-test'};
   const sdk={
     async create(opts){calls.push(['create',opts]);return sandbox;},
     async runCommand(sb,opts){calls.push(['remote',opts]);runNumber++;
-      if(opts.cmd==='anvil' && options.interrupted) interruptedNow=true;
-      if(opts.cmd==='anvil' && options.throwRun) throw new Error('simulated run failure');
+      if(opts.detached && options.interrupted) interruptedNow=true;
+      if(opts.detached && options.throwRun) throw (options.throwRun instanceof Error?options.throwRun:new Error('simulated run failure'));
+      if(opts.detached) return {cmdId:'cmd-anvil',exitCode:null};
       let stdout='',stderr='',exitCode=0;
       const line=opts.args?.at(-1)||'';
       if(opts.cmd==='git' && opts.args?.includes('--porcelain')) stdout=runNumber>(options.anvilRunNumber??6)?'worktree /vercel/repo\nHEAD aaa\n\nworktree /vercel/repo-anvil/anvil-spec-x\nHEAD bbb\nbranch refs/heads/anvil/spec/x\n':'worktree /vercel/repo\nHEAD aaa\n';
@@ -37,13 +42,23 @@ async function fixture(options={}) {
       else if(opts.cmd==='bash' && line.includes('/opt/anvil-snapshot')) stdout=options.lockMismatch?'bad-hash':`${options.remoteLockHash??options.registry?.find(record=>record.snapshotId===options.remoteSnapshotId)?.lockfileHash??sha}\n`;
       else if(opts.cmd==='bash' && (line.includes('pnpm fetch --frozen-lockfile')||line.includes('npm ci --no-audit --no-fund --ignore-scripts'))) {stdout=options.deltaOutput??'';exitCode=options.deltaExitCode??0;}
       else if(opts.cmd==='bash' && line.includes('GATEWAY_OK')) stdout=options.setupContradiction==='github'?'GATEWAY_OK':options.setupContradiction?'':'GATEWAY_OKGITHUB_OK';
-      else if(opts.cmd==='anvil') {stdout=JSON.stringify({passed:options.verdict==='red'?false:options.verdict==='void'?null:true,attempts:1,branch:'remote-branch'});stderr='agent log';exitCode=options.verdict==='red'?1:0;}
       const result={exitCode,output:async stream=>stream==='stdout'?stdout:stream==='stderr'?stderr:`${stdout}${stderr}`};
       return result;
     },
+    // pollErrors: rejections first; pollPending: then this many waits that end with anvil still running; then the exit code.
+    async waitCommand(sb,command,ms){calls.push(['poll',command.cmdId,ms]);polls++;
+      const errors=options.pollErrors??[];
+      if(polls<=errors.length)throw errors[polls-1];
+      if(polls-errors.length<=(options.pollPending??0)){nowMs+=ms;return null;}
+      return {exitCode:anvilExit};
+    },
     async setNetworkPolicy(sb,policy){calls.push(['policy',policy]);},
     async writeFiles(sb,files){calls.push(['writeFiles',files]);},
-    async readFileToBuffer(sb,{path:remote}){calls.push(['read',remote]);if(options.retrieveFailure&&remote==='/tmp/golem.patch')throw new Error('transfer failed');return Buffer.from(remote==='/tmp/golem.patch'?(options.patch??''):remote==='/tmp/anvil-state.tgz'?'fake archive':remote==='/tmp/anvil.log'?'remote log':remote==='/tmp/anvil-result.json'?'{}':'{}');},
+    async readFileToBuffer(sb,{path:remote}){calls.push(['read',remote]);if(options.retrieveFailure&&remote==='/tmp/golem.patch')throw new Error('transfer failed');
+      // The shell redirect makes anvil's two files; a start that never happened leaves none.
+      if((options.throwRun||options.noAnvilOutput)&&(remote==='/tmp/anvil.log'||remote==='/tmp/anvil-result.json'))return null;
+      const result=options.resultText??JSON.stringify({passed:options.verdict==='red'?false:options.verdict==='void'?null:true,attempts:1,branch:'remote-branch'});
+      return Buffer.from(remote==='/tmp/golem.patch'?(options.patch??''):remote==='/tmp/anvil-state.tgz'?'fake archive':remote==='/tmp/anvil.log'?(options.anvilLog??'remote log'):remote==='/tmp/anvil-result.json'?result:'{}');},
     async stop(sb){calls.push(['stop']);if(options.stopFailure)throw new Error('stop failed');},
   };
   const fs={...fsNative,exists:async p=>{try{await fsNative.lstat(p);return true}catch{return false}}};
@@ -62,7 +77,7 @@ async function fixture(options={}) {
       return {ok:status>=200&&status<300,status,text:async()=>options.denied?'POLICY_DENIED: policy does not allow this identity':'upstream failure',json:async()=>({token:GH,expires_at:options.expiresAt??'2026-01-01T00:20:00.000Z'})};
     },
   };
-  const clock={homeDir:home,env:{VERCEL_TOKEN:'V_TOKEN_marker',AI_GATEWAY_API_KEY:'AI_KEY_marker',VERCEL_TEAM_ID:'team-test',VERCEL_PROJECT_ID:'project-test',ANVIL_SANDBOX_SNAPSHOT_ID:'snapshot-approved'},now:()=>new Date('2026-01-01T00:00:00Z'),isInterrupted:()=>interruptedNow};
+  const clock={homeDir:home,env:{VERCEL_TOKEN:'V_TOKEN_marker',AI_GATEWAY_API_KEY:'AI_KEY_marker',VERCEL_TEAM_ID:'team-test',VERCEL_PROJECT_ID:'project-test',ANVIL_SANDBOX_SNAPSHOT_ID:'snapshot-approved'},now:()=>new Date(nowMs),sleep:async ms=>{calls.push(['sleep',ms]);nowMs+=ms;},isInterrupted:()=>interruptedNow};
   const secrets=['V_TOKEN_marker',OIDC,GH,'AI_KEY_marker'];
   const old=Object.fromEntries(['VERCEL_TOKEN','AI_GATEWAY_API_KEY'].map(k=>[k,process.env[k]]));
   [process.env.VERCEL_TOKEN,process.env.AI_GATEWAY_API_KEY]=[secrets[0],secrets[3]];
@@ -97,7 +112,7 @@ test('maxAttempts accepts only an integer from 1 to 5',()=>{
   for(const bad of [0,6,1.5,'1',true])assert.throws(()=>validateRequest({...baseRequest,maxAttempts:bad},'/tmp/request.json'),/maxAttempts must be an integer from 1 to 5/);
 });
 test('maxAttempts reaches anvil as --max-attempts, and is absent by default',async()=>{
-  const anvilArgs=f=>f.calls.find(c=>c[0]==='remote'&&c[1].cmd==='anvil')[1].args;
+  const anvilArgs=f=>f.calls.find(isAnvil)[1].args;
   const capped=await fixture({req:{maxAttempts:1}});assert.equal((await capped.run()).exitCode,0);
   const args=anvilArgs(capped);assert.equal(args[args.indexOf('--max-attempts')+1],'1');await capped.clean();
   const plain=await fixture();assert.equal((await plain.run()).exitCode,0);
@@ -125,7 +140,7 @@ test('policies have fetch-only GitHub matchers, gateway-only agent policy, no wi
   assert.deepEqual(Object.keys(p.allow).sort(),['ai-gateway.vercel.sh','github.com']);assert.deepEqual(f.calls.find(c=>c[0]==='create')[1].source,{type:'snapshot',snapshotId:'snapshot-approved'});assert.equal(p.allow['github.com'].length,2);assert.equal(p.allow['*'],undefined);
   assert.deepEqual(Object.keys(f.calls.find(c=>c[0]==='policy')[1].allow),['ai-gateway.vercel.sh']);
   assert.deepEqual(p.allow['github.com'][0].match.path,{exact:'/acme/repo.git/info/refs'});assert.deepEqual(p.allow['github.com'][0].match.method,['GET']);assert.deepEqual(p.allow['github.com'][1].match.method,['POST']);
-  const order=f.calls.map(c=>c[0]);assert.ok(order.indexOf('read')<order.indexOf('stop'));const command=f.calls.find(c=>c[0]==='remote'&&c[1].cmd==='anvil')[1].args;assert.equal(command[0],'run');assert.ok(command.includes('--from'));assert.ok(command.includes(sha));assert.ok(command.includes('--gate-timeout'));assert.ok(command.includes('600s'));assert.ok(command.includes('--verify'));await f.clean();
+  const order=f.calls.map(c=>c[0]);assert.ok(order.indexOf('read')<order.indexOf('stop'));const command=f.calls.find(isAnvil)[1].args.slice(3);assert.equal(command[0],'run');assert.ok(command.includes('--from'));assert.ok(command.includes(sha));assert.ok(command.includes('--gate-timeout'));assert.ok(command.includes('600s'));assert.ok(command.includes('--verify'));await f.clean();
 });
 test('gh-sts policy denial exits 4 once before any sandbox call and logs the policy',async()=>{const f=await fixture({denied:true});const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.filter(c=>c[0]==='mint').length,1);assert.equal(f.calls.some(c=>c[0]==='create'||c[0]==='remote'),false);assert.ok(f.logs.some(line=>line.includes(f.req.ghStsPolicy)&&line.includes('403')&&line.includes('POLICY_DENIED')));await f.clean();});
 test('gh-sts server error exits 4 without retry or sandbox creation',async()=>{const f=await fixture({failed:true});const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.filter(c=>c[0]==='mint').length,1);assert.equal(f.calls.some(c=>c[0]==='create'),false);await f.clean();});
@@ -143,12 +158,113 @@ test('no ghStsPolicy: an anonymously unreachable repo names the credential gap (
  assert.ok(f.logs.some(l=>l.includes('not reachable anonymously')&&l.includes('vercel/*')&&l.includes('anvil#63')));
  await f.clean();
 });
-test('policy contradiction aborts before anvil, still collects and stops',async()=>{const f=await fixture({setupContradiction:true});const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.some(c=>c[0]==='remote'&&c[1].cmd==='anvil'),false);assert.ok(f.calls.some(c=>c[0]==='read'));assert.equal(f.calls.at(-1)[0],'stop');await f.clean();});
+test('policy contradiction aborts before anvil, still collects and stops',async()=>{const f=await fixture({setupContradiction:true});const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.some(isAnvil),false);assert.ok(f.calls.some(c=>c[0]==='read'));assert.equal(f.calls.at(-1)[0],'stop');await f.clean();});
 test('OIDC and minted secrets never enter remote env/args, written files, logs, or manifest',async()=>{
  const f=await fixture();const result=await f.run();const ghBasic=Buffer.from(`x-access-token:${GH}`).toString('base64');const basic=`Basic ${ghBasic}`;const sensitive=[...f.secrets,...f.secrets.map(s=>Buffer.from(s).toString('base64')),ghBasic,basic];const serialized=JSON.stringify(f.calls.filter(c=>['remote','writeFiles'].includes(c[0])));for(const s of sensitive)assert.equal(serialized.includes(s),false);for(const line of f.logs)for(const s of sensitive)assert.equal(line.includes(s),false);const manifest=await fsNative.readFile(path.join(result.artifactDir,'manifest.json'),'utf8');for(const s of sensitive)assert.equal(manifest.includes(s),false);const files=await fsNative.readdir(result.artifactDir);for(const name of files){const file=path.join(result.artifactDir,name);if((await fsNative.lstat(file)).isFile()){const text=await fsNative.readFile(file);for(const s of sensitive)assert.equal(text.includes(s),false);}}await f.clean();
 });
 for(const [name,opts,code] of [['green',{},0],['red',{verdict:'red'},1],['void',{verdict:'void'},2],['thrown run',{throwRun:true},2],['SIGTERM',{interrupted:true},2]]) test(`collection precedes stop for ${name}`,async()=>{
  const f=await fixture(opts);const r=await f.run();assert.equal(r.exitCode,code);assert.ok(f.calls.some(c=>c[0]==='read'));assert.ok(f.calls.findIndex(c=>c[0]==='read')<f.calls.findIndex(c=>c[0]==='stop'));await f.clean();
+});
+// dotfiles#73: anvil runs detached and is polled; no HTTP call lasts for the whole run.
+const handoffOf=async r=>JSON.parse(await fsNative.readFile(path.join(r.artifactDir,'handoff-result.json'),'utf8'));
+const fetchFailed=()=>Object.assign(new TypeError('fetch failed'),{cause:Object.assign(new Error('Headers Timeout Error'),{code:'UND_ERR_HEADERS_TIMEOUT'})});
+test('anvil starts detached with the run budget as timeoutMs and its output redirected to files',async()=>{
+ const f=await fixture();const r=await f.run();assert.equal(r.exitCode,0);
+ const start=f.calls.find(isAnvil)[1];
+ assert.equal(start.detached,true);assert.equal(start.args[0],'-c');assert.match(start.args[1],/^exec anvil "\$@" > \/tmp\/anvil-result\.json 2> \/tmp\/anvil\.log$/);
+ assert.equal(start.timeoutMs,600000-5*60_000);assert.equal('timeout' in start,false);
+ assert.equal(f.calls.filter(c=>c[0]==='remote'&&c[1].detached).length,1);
+ assert.deepEqual(f.calls.filter(c=>c[0]==='poll').map(c=>c[1]),['cmd-anvil']);
+ // The controller no longer writes anvil's output into the sandbox: the shell did.
+ assert.equal(f.calls.some(c=>c[0]==='writeFiles'&&c[1].some(file=>file.path==='/tmp/anvil.log'||file.path==='/tmp/anvil-result.json')),false);
+ const handoff=await handoffOf(r);assert.equal(handoff.verdict,'green');assert.equal(handoff.voidReason,null);assert.equal(handoff.anvilRunning,false);assert.equal(handoff.anvilExitCode,0);
+ await f.clean();
+});
+test('a quiet run is polled with 20-second waits until anvil exits',async()=>{
+ const f=await fixture({pollPending:9});const r=await f.run();assert.equal(r.exitCode,0);
+ assert.deepEqual(f.calls.filter(c=>c[0]==='poll').map(c=>c[2]),Array(10).fill(20_000));
+ assert.equal(f.calls.some(c=>c[0]==='sleep'),false);
+ assert.ok(f.logs.some(l=>/^phase anvil 180000ms/.test(l)));
+ assert.ok(f.calls.findIndex(c=>c[0]==='apply')>0);assert.equal(r.importStatus,'complete');
+ await f.clean();
+});
+test('a rejected poll is logged with its cause code and elapsed time, then retried',async()=>{
+ const f=await fixture({pollPending:1,pollErrors:[fetchFailed(),fetchFailed()]});const r=await f.run();
+ assert.equal(r.exitCode,0);assert.equal(r.verdict,'green');assert.equal(r.importStatus,'complete');
+ const failures=f.logs.filter(l=>l.startsWith('anvil poll failed'));
+ assert.equal(failures.length,2);assert.match(failures[0],/\(1 in a row, t\+0s\): fetch failed \(UND_ERR_HEADERS_TIMEOUT\); retrying/);assert.match(failures[1],/\(2 in a row, t\+20s\)/);
+ assert.equal(f.logs.some(l=>l.startsWith('run error')),false);
+ await f.clean();
+});
+test('a rejected start is void with the real error, and the missing anvil output does not fail retrieval',async()=>{
+ const f=await fixture({throwRun:fetchFailed(),patch:'diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1 @@\n-a\n+b\n'});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.equal(r.verdict,'void');
+ assert.ok(f.logs.some(l=>/^run error: fetch failed \(UND_ERR_HEADERS_TIMEOUT\) after 0s$/.test(l)),f.logs.join('\n'));
+ assert.equal(r.retrievalStatus,'complete');assert.equal(r.importStatus,'complete');
+ assert.ok(f.calls.some(c=>c[0]==='apply'));assert.ok(f.calls.some(c=>c[0]==='verify-imported'));
+ assert.ok(f.calls.findIndex(c=>c[0]==='apply')<f.calls.findIndex(c=>c[0]==='stop'));
+ for(const name of ['anvil.log','anvil-result.json'])assert.equal(await fsNative.readFile(path.join(r.artifactDir,name),'utf8'),'');
+ const handoff=await handoffOf(r);
+ assert.equal(handoff.passed,null);assert.equal(handoff.verdict,'void');assert.equal(handoff.voidReason,'run error: fetch failed (UND_ERR_HEADERS_TIMEOUT) after 0s');assert.equal(handoff.anvilRunning,null);
+ await f.clean();
+});
+test('a run budget that ends with anvil still running is void, records that, and keeps the patch',async()=>{
+ const f=await fixture({pollPending:Infinity,patch:'diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1 @@\n-a\n+b\n'});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.equal(r.verdict,'void');assert.equal(r.anvilRunning,true);
+ // 300 s budget plus one interval, at 20 s a poll; then the 5 s check before collection.
+ assert.deepEqual(f.calls.filter(c=>c[0]==='poll').map(c=>c[2]),[...Array(16).fill(20_000),5_000]);
+ assert.ok(f.logs.some(l=>l==='anvil running (t+300s)'));
+ assert.ok(f.logs.some(l=>l==='anvil was still running when the controller gave up'));
+ assert.equal(r.retrievalStatus,'complete');assert.equal(r.importStatus,'complete');assert.ok(f.calls.some(c=>c[0]==='apply'));
+ assert.equal(await fsNative.readFile(path.join(r.artifactDir,'anvil.log'),'utf8'),'remote log');
+ const handoff=await handoffOf(r);assert.equal(handoff.verdict,'void');assert.equal(handoff.anvilRunning,true);
+ assert.match(handoff.voidReason,/^run error: run budget of 300s ended with no exit code from anvil after 320s$/);
+ await f.clean();
+});
+test('polls that fail until the budget ends are void, and the state of anvil is unknown',async()=>{
+ const f=await fixture({pollErrors:Array.from({length:40},fetchFailed)});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.equal(r.verdict,'void');assert.equal(r.anvilRunning,null);
+ assert.match((await handoffOf(r)).voidReason,/run budget of 300s ended with no exit code from anvil \(the last 16 polls failed\) after 320s/);
+ assert.ok(f.logs.some(l=>l==='no answer on whether anvil was still running'));
+ assert.equal(r.importStatus,'complete');
+ await f.clean();
+});
+test('waitBriefly gives the exit code, null for a command that is still running, and rejects other failures',async()=>{
+ const hanging={wait:({signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))};
+ assert.deepEqual(await waitBriefly({wait:async()=>({exitCode:3})},1000),{exitCode:3});
+ assert.equal(await waitBriefly(hanging,20),null);
+ await assert.rejects(waitBriefly({wait:async()=>{throw fetchFailed();}},1000),/fetch failed/);
+ // The controller's own interrupt is not "still running".
+ const interrupt=new AbortController();setTimeout(()=>interrupt.abort(new Error('interrupted')),10);
+ await assert.rejects(waitBriefly(hanging,1000,interrupt.signal),/interrupted/);
+});
+test('anvil killed at the run budget is void with the budget as the reason',async()=>{
+ const f=await fixture({pollPending:15,anvilExit:137,resultText:''});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.equal(r.verdict,'void');assert.equal(r.anvilRunning,false);
+ assert.equal((await handoffOf(r)).voidReason,'run budget of 300s ended and the sandbox killed anvil (exit 137)');
+ await f.clean();
+});
+test('an early exit with no result names the exit code; anvil\'s own void reason wins when it gave one',async()=>{
+ const crashed=await fixture({anvilExit:127,resultText:''});const r=await crashed.run();
+ assert.equal(r.exitCode,2);assert.equal((await handoffOf(r)).voidReason,'anvil exited 127 without a passed or failed result');await crashed.clean();
+ const own=await fixture({anvilExit:2,resultText:JSON.stringify({passed:null,voidReason:'scope breach',attempts:2})});const o=await own.run();
+ assert.equal(o.exitCode,2);const handoff=await handoffOf(o);assert.equal(handoff.voidReason,'scope breach');assert.equal(handoff.attempts,2);await own.clean();
+});
+test('an interrupt during the run is void, names the interrupt, and still imports',async()=>{
+ const f=await fixture({interrupted:true});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.equal(f.calls.some(c=>c[0]==='sleep'),false);
+ assert.equal((await handoffOf(r)).voidReason,'controller interrupted after 0s');assert.equal(r.importStatus,'complete');
+ await f.clean();
+});
+test('anvil output is sanitized on the way from the sandbox to the artifact directory',async()=>{
+ const f=await fixture({anvilLog:'key V_TOKEN_marker and AI_KEY_marker in the log'});const r=await f.run();assert.equal(r.exitCode,0);
+ assert.equal(await fsNative.readFile(path.join(r.artifactDir,'anvil.log'),'utf8'),'key [REDACTED] and [REDACTED] in the log');
+ await f.clean();
+});
+test('after a completed run a missing anvil result still fails retrieval',async()=>{
+ const f=await fixture({noAnvilOutput:true});const r=await f.run();
+ assert.equal(r.exitCode,2);assert.match(r.retrievalStatus,/^failed: anvil\.log: empty transfer; anvil-result\.json: empty transfer$/);assert.equal(r.importStatus,'not-started');
+ await f.clean();
 });
 test('retrieval failure after green is exit 3 and stops',async()=>{const f=await fixture({retrieveFailure:true});const r=await f.run();assert.equal(r.exitCode,3);assert.equal(f.calls.at(-1)[0],'stop');assert.equal(r.retrievalStatus.startsWith('failed'),true);assert.equal(await fsNative.readFile(path.join(r.artifactDir,'anvil.log'),'utf8'),'remote log');await f.clean();});
 test('lockfile mismatch aborts before policy switch',async()=>{const f=await fixture({lockMismatch:true});const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.some(c=>c[0]==='policy'),false);assert.equal(f.calls.at(-1)[0],'stop');await f.clean();});
@@ -253,7 +369,7 @@ test('near snapshot lock check uses the registered hash and failed delta fetch s
  const mismatch=await fixture({req:{snapshotId:undefined},registry:[record],remoteLockHash:sha});
  const rejected=await mismatch.run();assert.equal(rejected.exitCode,4);assert.equal(mismatch.calls.some(c=>c[0]==='policy'),false);assert.equal(mismatch.calls.at(-1)[0],'stop');await mismatch.clean();
  const f=await fixture({req:{snapshotId:undefined},registry:[record],remoteLockHash:record.lockfileHash,deltaExitCode:17,deltaOutput:'x'.repeat(2000)});
- const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.some(c=>c[0]==='remote'&&c[1].cmd==='anvil'),false);assert.equal(f.calls.at(-1)[0],'stop');const failureLog=f.logs.find(line=>line.includes('delta fetch command failed (17)'));assert.ok(failureLog?.includes('exactSnapshot: true, rebuildSnapshot: true'));assert.ok(failureLog.includes('x'.repeat(1500)));assert.ok(f.logs.some(line=>line.includes('phase delta-install')));await f.clean();
+ const r=await f.run();assert.equal(r.exitCode,4);assert.equal(f.calls.some(isAnvil),false);assert.equal(f.calls.at(-1)[0],'stop');const failureLog=f.logs.find(line=>line.includes('delta fetch command failed (17)'));assert.ok(failureLog?.includes('exactSnapshot: true, rebuildSnapshot: true'));assert.ok(failureLog.includes('x'.repeat(1500)));assert.ok(f.logs.some(line=>line.includes('phase delta-install')));await f.clean();
 });
 
 test('registry: a stale snapshot with no match and no rebuild approval stops before any sandbox is created',async()=>{
@@ -365,7 +481,7 @@ test('failed anvil refresh exits 4 before anvil and stops the sandbox with sanit
   const f = await fixture({ registry: [{ snapshotId: 'snapshot-approved', repo: 'acme/repo', lockfileHash: sha, anvilSha: sha }], currentAnvilSha: 'b'.repeat(40), refreshExitCode: 23, refreshOutput: `${'x'.repeat(700)}V_TOKEN_marker${'y'.repeat(1000)}` });
   try {
     const result = await f.run();assert.equal(result.exitCode,4);
-    assert.equal(f.calls.some(c=>c[0]==='remote'&&c[1].cmd==='anvil'),false);assert.equal(f.calls.at(-1)[0],'stop');
+    assert.equal(f.calls.some(isAnvil),false);assert.equal(f.calls.at(-1)[0],'stop');
     const line=f.logs.find(x=>x.includes('anvil refresh failed (23)'));
     assert.ok(line?.includes('[REDACTED]'));assert.ok(line.includes('exactSnapshot: true, rebuildSnapshot: true'));assert.equal(line.includes('V_TOKEN_marker'),false);
     assert.ok(f.logs.some(x=>x.includes('phase anvil-refresh')));
@@ -443,7 +559,9 @@ test('sandbox runner sources lane env before scoped exports and captures summone
     await fsNative.mkdir(lanes, { recursive: true });
     const laneEnv = path.join(lanes, 'sandbox.env');
     await fsNative.writeFile(laneEnv, 'export VERCEL_TEAM_ID=from-lane\nexport VERCEL_PROJECT_ID=project-lane\n');
-    const env = { ...process.env, HOME: home, ANVIL_SANDBOX_LANE_ENV: laneEnv, PATH: process.env.PATH, PI_SESSION_ID: 'id-from-session', PI_SESSION_ADDRESS: '' };
+    // Since #74 --sandbox asks the request builder, which a temporary HOME does not have: pass a request and the controller.
+    await fsNative.writeFile(path.join(root, 'request.json'), '{}\n');
+    const env = { ...process.env, HOME: home, ANVIL_SANDBOX_LANE_ENV: laneEnv, ANVIL_SANDBOX_REQUEST: path.join(root, 'request.json'), ANVIL_SANDBOX_CONTROLLER: CONTROLLER, PATH: process.env.PATH, PI_SESSION_ID: 'id-from-session', PI_SESSION_ADDRESS: '' };
     const { stdout } = await execFileAsync('bash', [SUMMONER, '-R', '-n', '--sandbox', '-e', 'VERCEL_TEAM_ID=from-flag', 'test', 'prompt'], { cwd: process.cwd(), env });
     assert.ok(stdout.includes(`LANE_ENV=${laneEnv.replaceAll(' ', '\\ ')}`));
     assert.match(stdout, /\[\[ ! -r "\$LANE_ENV" \]\] \|\| source "\$LANE_ENV"/);
@@ -463,7 +581,8 @@ test('sandbox runner includes refusal and anvil-refresh ping details while non-s
     const bin = path.join(root, 'bin'); await fsNative.mkdir(bin);
     const piPost = path.join(bin, 'pi-post'); await fsNative.writeFile(piPost, '#!/bin/sh\nexit 0\n'); await fsNative.chmod(piPost, 0o755);
     const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, PI_SESSION_ADDRESS: 'session-address' };
-    const sandbox = await execFileAsync('bash', [SUMMONER, '-n', '--sandbox', 'test', 'prompt'], { cwd: process.cwd(), env });
+    await fsNative.writeFile(path.join(root, 'request.json'), '{}\n');
+    const sandbox = await execFileAsync('bash', [SUMMONER, '-n', '--sandbox', 'test', 'prompt'], { cwd: process.cwd(), env: { ...env, ANVIL_SANDBOX_REQUEST: path.join(root, 'request.json'), ANVIL_SANDBOX_CONTROLLER: CONTROLLER } });
     assert.match(sandbox.stdout, /controller refused the request before dispatch:/);
     assert.match(sandbox.stdout, /grep -a 'controller error:' .*tail -n 1/);
     assert.match(sandbox.stdout, /\$\{verdict:0:300\}/);
