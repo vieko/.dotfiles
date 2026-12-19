@@ -142,7 +142,14 @@ left=0
 wt=$(git worktree list --porcelain | awk -v b="refs/heads/$head" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p}')
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
 if [[ -n "$wt" && "$wt" != "$main_wt" ]]; then
-  if lsof -d cwd 2>/dev/null | grep -qF "$wt"; then echo "[WARN] worktree $wt: a process has its cwd there; left it"; left=1
+  # Run from inside the worktree it removes: leave it first, or every later
+  # git and gh call fails on a deleted cwd (#79). This process and the shell
+  # that called it are the ones in there, so the lsof check skips them.
+  case "$(pwd -P)/" in "$wt"/*)
+    cd "$main_wt" || die "cannot cd to $main_wt"
+    (( dry )) || echo "[INFO] ran inside $wt; continuing from $main_wt (cd there: your shell's directory is about to go)" ;;
+  esac
+  if lsof -d cwd 2>/dev/null | awk -v w="$wt" -v a="$$" -v b="$PPID" '$2 != a && $2 != b && (substr($0, length($0) - length(w) + 1) == w || index($0, w "/"))' | grep -q .; then echo "[WARN] worktree $wt: a process has its cwd there; left it"; left=1
   elif [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then echo "[WARN] worktree $wt has uncommitted changes; left it"; left=1
   elif (( dry )); then echo "[DRY] would remove worktree $wt"
   elif git worktree remove "$wt" 2>/dev/null || git worktree remove --force "$wt" 2>/dev/null; then echo "[OK] removed worktree $wt"
