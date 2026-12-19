@@ -25,10 +25,11 @@ thing>". Then the sections below.
 4. **Working tree.** `git status --short` in the cwd and in any worktree this
    session created or touched (`git worktree list`). Uncommitted or unpushed
    work, branches ahead of origin, worktrees of merged branches.
-5. **Constructs.** `~/.scripts/construct-term.sh list` (tmux and Rex),
-   `anvil status --since 1d` (skip if absent), familiars this session
-   dispatched (`list_sessions` for ones still live). For each: done and
-   reapable, still running, or stalled.
+5. **Constructs.** `~/.scripts/construct-term.sh list` (Rex windows, all
+   sessions), `anvil status --since 1d` (skip if absent), familiars this
+   session dispatched (`list_sessions` for ones still live). For each: done
+   and reapable (`construct-term.sh close <name>`), still running, or
+   stalled.
 6. **Things that will message this session after it closes.** Reminders
    (`~/.scripts/remind-at.sh --list`, rows pointing at `$PI_SESSION_ADDRESS`)
    and detached waiters (`pgrep -fl 'pr-wait|ci-wait'`). A reminder resumes

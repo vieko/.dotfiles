@@ -7,8 +7,9 @@
 #      this host. Always pass --provider vercel-ai-gateway explicitly.
 #   2. Pane familiars get a default login shell first, then the command typed
 #      in -- a split with a direct command skips env hydration.
-#   3. Panes are targeted by immutable pane_id (%N), never by index --
-#      kill-pane reindexes and you end up steering the wrong session.
+#   3. Panes are targeted by an immutable id (rex/<session>/<block>),
+#      never by position -- closing a pane moves the others and you end up
+#      steering the wrong session.
 #   4. Startup is verified: "No API key found", a killed pi or a pane back
 #      at its shell fail loudly here, not silently in a background pane.
 #
@@ -20,15 +21,16 @@
 #              default level is not what the summoning wants, e.g.
 #              openai/gpt-6.2-astra:xhigh (astra's ceiling; the alias binds :high)
 #   -P         print mode: in-band `pi -p` dispatch (nohup + log) instead of
-#              an interactive tmux or Rex pane
-#   -W name    construct window: open a new tmux or Rex window named <name>
+#              an interactive Rex pane
+#   -W name    construct window: open a new Rex window named <name>
 #              (convention: fam-<issue>, e.g. fam-2551) instead of a pane in
 #              the current window. The window name is the in-flight signal
-#              (PHYREXIA.md topology) -- kill it on merge with the worktree.
+#              (PHYREXIA.md topology) -- close it on merge with the worktree:
+#              construct-term.sh close <name>.
 #              Usually paired with -w for file-touching dispatches.
-#   -S stream  with -W: open the window in the Rex (or tmux) session named
-#              <stream>, created when missing, instead of the summoner's
-#              session. One session per work stream, e.g. the epic or issue
+#   -S stream  with -W: open the window in the Rex session named <stream>,
+#              created when missing, instead of the summoner's session.
+#              One session per work stream, e.g. the epic or issue
 #              (gtmeng-5068, lead-agent-queue); Rex shows the session name
 #              under each tab. Lowercase words joined by hyphens.
 #   -n         dry run: print what would be executed, run nothing
@@ -57,10 +59,10 @@
 #              another session's uncommitted work). Requires running inside
 #              the target repo. Fails loudly on a stale worktree or branch.
 #
-# Pane and window modes require tmux or Rex (construct-term.sh picks the
-# one this shell runs in; tmux wins inside both). Default pane mode
-# opens in the current window (quick same-project helpers); -W opens a named
-# construct window (dispatched task work -- familiars are summoned, never
+# Pane and window modes require a Rex terminal (construct-term.sh has the
+# Rex commands); -P works in any shell. Default pane mode opens in the
+# current window (quick same-project helpers); -W opens a named construct
+# window (dispatched task work -- familiars are summoned, never
 # conscripted; see PHYREXIA.md summoning discipline).
 
 set -euo pipefail
@@ -356,16 +358,16 @@ if [[ $print_mode -eq 1 ]]; then
     echo "note: the log stays empty until the run ends -- check liveness with: ps -p $pid"
 else
     # Pane/window familiar: default shell first (env hydration), command typed in.
-    # construct-term.sh does the terminal work for tmux and Rex alike.
+    # construct-term.sh does the Rex terminal work.
     term="$HOME/.scripts/construct-term.sh"
-    backend="$("$term" backend 2>/dev/null)" \
-        || { echo "error: pane/window mode requires tmux or Rex (use -P for in-band)" >&2; exit 1; }
+    "$term" backend >/dev/null 2>&1 \
+        || { echo "error: pane/window mode requires a Rex terminal (use -P for in-band)" >&2; exit 1; }
     pi_cmd="${counsel_env:+$counsel_env }${inbox_env:+$inbox_env }${board_env:+$board_env }$role_env ${parent_env:+$parent_env }pi --name $session_name --provider \"$PROVIDER\" --model \"$model\" \"$prompt\""
     if [[ $dry_run -eq 1 ]]; then
         if [[ -n "$window_name" ]]; then
-            echo "dry-run (window mode, $backend): new window $window_name${stream:+ in session $stream}, then type:"
+            echo "dry-run (window mode, Rex): new window $window_name${stream:+ in session $stream}, then type:"
         else
-            echo "dry-run (pane mode, $backend): split beside this pane, then type:"
+            echo "dry-run (pane mode, Rex): split beside this pane, then type:"
         fi
         echo "  $pi_cmd"
         exit 0

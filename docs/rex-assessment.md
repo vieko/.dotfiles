@@ -463,3 +463,22 @@ Broken by Rex and fixed (2026-12-14):
   reboot: one prompt in total.
 - The app is `Rex.app` since 1.0, so `rex-new-window.sh` (Cmd+Shift+Enter)
   never saw it running and opened no window. Fixed in `734afa2`.
+
+## 2026-12-18: construct scripts are Rex only (dotfiles#77)
+
+Decision (Vieko): `construct-term.sh`, `summon-golem.sh` and
+`summon-familiar.sh` have no tmux path any more. No tmux server had run
+on phyrexia for weeks, and the tmux-first usage text sent agents to tmux
+ids. `construct-term.sh close <name>` closes a finished construct window
+from the Summoner.
+
+What this changes in the rules above:
+
+- The summon scripts need a Rex terminal for a window or a pane;
+  `summon-familiar.sh -P` works in any shell.
+- "A run that must survive a server restart or update goes in tmux" has
+  no script behind it now. tmux stays installed, and such a run is
+  started there by hand.
+- `/restart` in tmux prints the resume command instead of typing it.
+- `remind-at.sh` still has its tmux path for resuming a session; it was
+  not part of #77.

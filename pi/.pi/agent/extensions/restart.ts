@@ -12,10 +12,11 @@
  * pi has no re-exec (the launcher `exec`s the release once), so this
  * needs the terminal: a detached watcher waits for this pid to exit, then
  * types `cd <cwd> && pi --session <file>` into this pane through
- * construct-term.sh (tmux pane or Rex block). The session restores its
+ * construct-term.sh (a Rex block). The session restores its
  * model and thinking level. Env a summon set inline on the pi command
  * (PI_COUNSEL, SIGIL_ROLE, SIGIL_ROOM) is carried over, since the pane's
- * shell never had it. Outside tmux or Rex it prints the command instead.
+ * shell never had it. Outside Rex, or in tmux inside Rex, it prints the
+ * command instead.
  *
  * Launcher support upstream (earendil-works/pi#11748) was declined on
  * 2026-11-04, so this extension is the permanent fix.
@@ -38,11 +39,12 @@ const EXIT_WAIT_S = 60;
 
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-// construct-term.sh id of the pane this process runs in; tmux wins inside both.
+// construct-term.sh id of the pane this process runs in. construct-term.sh
+// is Rex only (dotfiles#77); in tmux inside Rex the block's input goes to
+// whichever tmux pane has focus, so there is no pane to type into.
 function paneId(): string | undefined {
 	const env = process.env;
-	if (env.TMUX && env.TMUX_PANE) return env.TMUX_PANE;
-	if (!env.REX_BLOCK) return undefined;
+	if (env.TMUX || !env.REX_BLOCK) return undefined;
 	const session = env.REX_SESSION ?? rexSessionOf(env.REX_BLOCK);
 	return session ? `rex/${session}/${env.REX_BLOCK}` : undefined;
 }
@@ -98,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 			const cmd = resumeCommand(ctx.sessionManager.getCwd(), sessionFile);
 			const pane = paneId();
 			if (!pane || !existsSync(CONSTRUCT_TERM)) {
-				ctx.ui.notify(`restart: not in tmux or Rex. /exit, then run:\n${cmd}`, "info");
+				ctx.ui.notify(`restart: not in a Rex terminal. /exit, then run:\n${cmd}`, "info");
 				return;
 			}
 			const child = spawn("sh", ["-c", WATCHER, "restart", String(process.pid), pane, CONSTRUCT_TERM, String(EXIT_WAIT_S)], {

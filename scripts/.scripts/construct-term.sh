@@ -1,33 +1,36 @@
 #!/usr/bin/env bash
-# construct-term.sh -- the terminal operations that summon-familiar.sh,
-# summon-golem.sh and the /wrap and /recap construct checks need, for tmux
-# and for Rex. Callers stay backend-agnostic; this file owns the commands.
+# construct-term.sh -- the Rex terminal operations that summon-familiar.sh,
+# summon-golem.sh, the restart extension and the /wrap and /recap construct
+# checks need. Callers do not call rex themselves; this file has the commands.
 #
 # Usage:
-#   construct-term.sh backend              print tmux or rex, exit 1 if neither
+#   construct-term.sh backend              print rex; exit 1 outside a Rex terminal
 #   construct-term.sh open-window NAME DIR [STREAM]
 #                                          new background window with a login shell; prints ID.
-#                                          STREAM puts it in the tmux/Rex session of that
-#                                          name (created when missing) instead of the caller's
+#                                          STREAM puts it in the Rex session of that name
+#                                          (created when missing) instead of the caller's
 #   construct-term.sh open-split DIR       background split beside the caller; prints ID
 #   construct-term.sh send ID              type stdin into ID, then press Enter
 #   construct-term.sh capture ID           print ID's screen
 #   construct-term.sh command ID           foreground command of ID, or "gone"
 #   construct-term.sh close-self           close the window this runs in
+#   construct-term.sh close WINDOW         close a construct window from any shell. WINDOW is
+#                                          its name (fam-*, golem-*) or its window id from
+#                                          `list`. Every program in the window ends
 #   construct-term.sh list                 construct windows (fam-*, golem-*):
-#                                          "<backend> <name> <window id>", all sessions
+#                                          "rex <name> <window id>", all sessions
 #
-# Backend: tmux when $TMUX is set (tmux inside Rex is still tmux), else Rex
-# when $REX_BLOCK (or the older $REX_SESSION) is set. CONSTRUCT_TERM=tmux|rex overrides. `list` checks
-# both, so it works from any shell.
+# Rex only (dotfiles#77, 2026-12-18). backend, open-window, open-split and
+# close-self need a Rex terminal ($REX_BLOCK, or the older $REX_SESSION).
+# The other commands work from any shell while the Rex server runs.
 #
-# IDs: tmux pane ids (%12), or rex/<session id>/<block id>. Rex resolves a
-# block target only inside its session, so the ID carries both.
+# IDs: rex/<session id>/<block id>. Rex resolves a block target only inside
+# its session, so the ID has both.
 #
 # Rex notes: every pane is a login shell (secrets come from the per-server
 # cache in .bash_profile), `send` uses stdin so long prompts never reach
 # argv (the SentinelOne rule in summon-golem.sh), and windows open with
-# focus=false like tmux new-window -d.
+# focus=false.
 
 set -euo pipefail
 
@@ -45,14 +48,12 @@ rex_bin() {
 }
 
 backend() {
-    case "${CONSTRUCT_TERM:-}" in
-        tmux|rex) echo "$CONSTRUCT_TERM"; return ;;
-        "") ;;
-        *) die "CONSTRUCT_TERM must be tmux or rex" ;;
-    esac
-    if [[ -n "${TMUX:-}" ]]; then echo tmux
-    elif [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ]]; then echo rex
-    else return 1; fi
+    [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ]] || return 1
+    echo rex
+}
+
+need_rex_terminal() {
+    backend >/dev/null || die "not in a Rex terminal (\$REX_BLOCK is not set)"
 }
 
 # The session of the terminal this runs in. Rex server preview.23
@@ -107,17 +108,6 @@ rex_open_window() {
     echo "rex/$session/$block"
 }
 
-tmux_open_window() {
-    local name=$1 dir=$2 stream=${3:-}
-    if [[ -z "$stream" ]]; then
-        tmux new-window -d -P -F '#{pane_id}' -n "$name" -c "$dir"
-    elif tmux has-session -t "=$stream" 2>/dev/null; then
-        tmux new-window -d -P -F '#{pane_id}' -t "=$stream:" -n "$name" -c "$dir"
-    else
-        tmux new-session -d -P -F '#{pane_id}' -s "$stream" -n "$name" -c "$dir"
-    fi
-}
-
 rex_open_split() {
     local dir=$1 rex block session
     rex=$(rex_bin) || die "rex not found"
@@ -127,74 +117,85 @@ rex_open_split() {
     echo "rex/$session/$block"
 }
 
+# Prints "<session id>\t<window id>\t<label>" for every window of every
+# session. Never starts a Rex server.
+rex_all_windows() {
+    local rex=$1 s
+    "$rex" --autostart=false ls --json | jq -r '.sessions[].session_id' | while read -r s; do
+        "$rex" --autostart=false window ls -s "$s" --json \
+            | jq -r --arg s "$s" '.windows[] | [$s, .window_id, (.label // "")] | @tsv'
+    done
+}
+
+rex_close_window() {
+    local target=$1 rex matches n session window label
+    rex=$(rex_bin) || die "rex not found"
+    "$rex" --autostart=false ls --json >/dev/null 2>&1 || die "no Rex server is running"
+    matches=$(rex_all_windows "$rex" | awk -F'\t' -v t="$target" '$2 == t || $3 == t')
+    [[ -n "$matches" ]] || die "no window named $target (see: construct-term.sh list)"
+    n=$(wc -l <<<"$matches" | tr -d ' ')
+    if [[ "$n" -ne 1 ]]; then
+        echo "construct-term: $n windows are named $target; close one by its window id:" >&2
+        awk -F'\t' '{ print "  " $2 }' <<<"$matches" >&2
+        exit 1
+    fi
+    IFS=$'\t' read -r session window label <<<"$matches"
+    [[ "$label" =~ $CONSTRUCT_RE ]] || die "$label is not a construct window (fam-*, golem-*); close it in Rex"
+    "$rex" --autostart=false window close -s "$session" "$window" >/dev/null
+    echo "closed $label $window"
+}
+
 cmd=${1:-}; shift || true
 case "$cmd" in
     backend)
-        backend || die "neither tmux (\$TMUX) nor Rex (\$REX_BLOCK)"
+        backend || die "not in a Rex terminal (\$REX_BLOCK is not set)"
         ;;
     open-window)
         [[ $# -eq 2 || $# -eq 3 ]] || die "usage: open-window NAME DIR [STREAM]"
         [[ -z "${3:-}" || "$3" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || die "STREAM must be lowercase words joined by hyphens: $3"
-        case "$(backend)" in
-            tmux) tmux_open_window "$@" ;;
-            rex) rex_open_window "$@" ;;
-        esac
+        need_rex_terminal
+        rex_open_window "$@"
         ;;
     open-split)
         [[ $# -eq 1 ]] || die "usage: open-split DIR"
-        case "$(backend)" in
-            tmux) tmux split-window -d -P -F '#{pane_id}' -c "$1" ;;
-            rex) rex_open_split "$1" ;;
-        esac
+        need_rex_terminal
+        rex_open_split "$1"
         ;;
     send)
         [[ $# -eq 1 ]] || die "usage: send ID (text on stdin)"
+        parse_rex_id "$1"; rex=$(rex_bin) || die "rex not found"
         text=$(cat)
-        if [[ "$1" == rex/* ]]; then
-            parse_rex_id "$1"; rex=$(rex_bin) || die "rex not found"
-            printf '%s' "$text" | "$rex" send -s "$REX_S" -b "$REX_B"
-            "$rex" send-key -s "$REX_S" -b "$REX_B" enter
-        else
-            tmux send-keys -t "$1" "$text" Enter
-        fi
+        printf '%s' "$text" | "$rex" send -s "$REX_S" -b "$REX_B"
+        "$rex" send-key -s "$REX_S" -b "$REX_B" enter
         ;;
     capture)
         [[ $# -eq 1 ]] || die "usage: capture ID"
-        if [[ "$1" == rex/* ]]; then
-            parse_rex_id "$1"; rex=$(rex_bin) || die "rex not found"
-            "$rex" capture -s "$REX_S" -b "$REX_B" --trim
-        else
-            tmux capture-pane -t "$1" -p
-        fi
+        parse_rex_id "$1"; rex=$(rex_bin) || die "rex not found"
+        "$rex" capture -s "$REX_S" -b "$REX_B" --trim
         ;;
     command)
         [[ $# -eq 1 ]] || die "usage: command ID"
-        if [[ "$1" == rex/* ]]; then
-            parse_rex_id "$1"; rex=$(rex_bin) || { echo gone; exit 0; }
-            "$rex" block call process -s "$REX_S" -b "$REX_B" 2>/dev/null \
-                | jq -r '.foreground.argv0 // .foreground.name // "gone"' 2>/dev/null || echo gone
-        else
-            tmux display -p -t "$1" '#{pane_current_command}' 2>/dev/null || echo gone
-        fi
+        parse_rex_id "$1"; rex=$(rex_bin) || { echo gone; exit 0; }
+        "$rex" block call process -s "$REX_S" -b "$REX_B" 2>/dev/null \
+            | jq -r '.foreground.argv0 // .foreground.name // "gone"' 2>/dev/null || echo gone
         ;;
     close-self)
-        if [[ -n "${TMUX_PANE:-}" ]]; then tmux kill-window -t "$TMUX_PANE"
-        elif [[ -n "${REX_BLOCK:-}" ]]; then rex=$(rex_bin) || die "rex not found"; "$rex" block close "$REX_BLOCK"
-        else die "not in a tmux pane or a Rex terminal"; fi
+        [[ -n "${REX_BLOCK:-}" ]] || die "not in a Rex terminal (\$REX_BLOCK is not set)"
+        rex=$(rex_bin) || die "rex not found"
+        "$rex" block close "$REX_BLOCK"
+        ;;
+    close)
+        [[ $# -eq 1 && -n "$1" ]] || die "usage: close WINDOW (a construct window name or its window id)"
+        rex_close_window "$1"
         ;;
     list)
-        if command -v tmux >/dev/null 2>&1; then
-            tmux list-windows -a -F 'tmux #W #{window_id}' 2>/dev/null | awk -v re="$CONSTRUCT_RE" '$2 ~ re' || true
-        fi
         if rex=$(rex_bin) && "$rex" --autostart=false ls --json >/dev/null 2>&1; then
-            "$rex" --autostart=false ls --json | jq -r '.sessions[].session_id' | while read -r s; do
-                "$rex" --autostart=false window ls -s "$s" --json \
-                    | jq -r --arg re "$CONSTRUCT_RE" '.windows[] | select((.label // "") | test($re)) | "rex \(.label) \(.window_id)"'
-            done
+            rex_all_windows "$rex" | awk -F'\t' -v re="$CONSTRUCT_RE" '$3 ~ re { print "rex", $3, $2 }'
         fi
         ;;
     *)
-        sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
+        # The header comment up to its first blank line is the usage text.
+        awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" >&2
         exit 2
         ;;
 esac
