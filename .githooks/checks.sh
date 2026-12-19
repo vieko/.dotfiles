@@ -36,6 +36,7 @@ step "tab-title tests" node --experimental-strip-types --test pi/.pi/agent/tests
 step "session-audit tests" node --test agents/.agents/skills/session-audit/scripts/*.test.mjs
 step "golem lane tests" node --test scripts/sandbox/golem-request.test.mjs
 step "construct-term tests" node --test scripts/.scripts/tests/construct-term.test.mjs
+step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
 
 if [[ "${1:-}" == "--typecheck" ]]; then
