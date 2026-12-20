@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { askVia, decide, pushDir, hashCall, list, read, request, waitFor } from "./approvals.mjs";
+import { askVia, decide, describeCall, pushDir, hashCall, list, read, request, waitFor } from "./approvals.mjs";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "approvals-"));
 const call = { tool: "bash", input: { command: "git push origin main" }, rule: "inbox-write", reason: "git push publishes commits" };
@@ -84,4 +84,13 @@ test("a push is pinned to the folder it runs in", () => {
 	assert.equal(pushDir("cd /a && git -C b push", "/s"), "/a/b");
 	assert.equal(pushDir("cd $WT && git push", "/s"), undefined);
 	assert.equal(pushDir("git push; cd /tmp/later", "/s"), "/s");
+});
+
+test("describeCall shows a slack post's destination and full text", () => {
+	assert.equal(describeCall({ command: "git push" }), "git push");
+	assert.equal(describeCall({ channel_id: "C1", message: "hi\nthere" }), "channel C1\n\nhi\nthere");
+	assert.equal(
+		describeCall({ channel_id: "C1", thread_ts: "1.2", reply_broadcast: true, message: "x" }),
+		"channel C1, thread 1.2, also posted to the channel\n\nx",
+	);
 });

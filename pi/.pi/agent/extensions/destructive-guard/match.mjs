@@ -388,8 +388,9 @@ export function checkCommand(command, opts = {}, depth = 0) {
 /**
  * Slack MCP server (`mcp__slack__*`, as the signed-in person). Reads, searches
  * and drafts pass; any other tool posts or changes Slack as the user, so it
- * asks. The one exception: a thread reply (`thread_ts` set) in a channel listed
- * here, which is how PR one-liners reach the gtm daily PR thread.
+ * asks. The one exception: a thread reply (`thread_ts` set, no
+ * `reply_broadcast`) in a channel listed here, which is how PR one-liners
+ * reach the gtm daily PR thread.
  */
 // #team-gtm-engineering: PR one-liners go in Drew's daily PR thread (2026-12-18).
 const SLACK_REPLY_CHANNELS = new Set(["C090GKXD6NL"]);
@@ -399,7 +400,7 @@ function checkSlack(tool, input) {
 	const name = tool.slice("mcp__slack__".length).replace(/_[0-9a-f]{6,}$/, "");
 	if (SLACK_READ.test(name)) return null;
 	const channel = String(input?.channel_id ?? input?.channel ?? "");
-	if (name === "slack_send_message" && input?.thread_ts && SLACK_REPLY_CHANNELS.has(channel)) return null;
+	if (name === "slack_send_message" && input?.thread_ts && !input?.reply_broadcast && SLACK_REPLY_CHANNELS.has(channel)) return null;
 	return { tier: "confirm", rule: "slack-write", reason: `${name} acts in Slack as you${channel ? ` (channel ${channel})` : ""}` };
 }
 

@@ -29,14 +29,16 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { askVia, DEFAULT_WAIT_MS, pushDir, request, waitFor } from "./approvals.mjs";
+import { askVia, DEFAULT_WAIT_MS, describeCall, pushDir, request, waitFor } from "./approvals.mjs";
 import { checkToolCall } from "./match.mjs";
 
 const CONFIRM_MS = 60_000;
 
+/** A Slack post shows its full text (Slack caps it at 5000 chars); anything else stops at 400. */
 function describe(input: Record<string, unknown>): string {
-	const s = String(input.command ?? input.path ?? input.file_path ?? "");
-	return s.length > 400 ? `${s.slice(0, 400)}…` : s;
+	const s = describeCall(input);
+	const max = typeof input.message === "string" ? 5000 : 400;
+	return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
 /** The alert runs detached through the CLI; a missing CLI only loses the alert. */

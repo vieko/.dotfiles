@@ -81,9 +81,18 @@ export function hashCall(tool, input) {
 	return createHash("sha256").update(JSON.stringify([String(tool).toLowerCase(), input ?? {}])).digest("hex");
 }
 
-/** What the user reads: the command, or the path a write would touch. */
+/**
+ * What the user reads: the command, the path a write would touch, or for a
+ * Slack post the destination and the full text, so the yes covers the words.
+ */
 export function describeCall(input) {
 	const i = input ?? {};
+	if (typeof i.message === "string" && (i.channel_id || i.channel)) {
+		const where = [`channel ${i.channel_id ?? i.channel}`];
+		if (i.thread_ts) where.push(`thread ${i.thread_ts}`);
+		if (i.reply_broadcast) where.push("also posted to the channel");
+		return `${where.join(", ")}\n\n${i.message}`;
+	}
 	return String(i.command ?? i.path ?? i.file_path ?? JSON.stringify(i));
 }
 
