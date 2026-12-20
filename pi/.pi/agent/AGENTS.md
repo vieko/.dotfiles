@@ -220,6 +220,12 @@ required checks.
   quirks (~1000-byte argv SIGKILL on PHYREXIA, `LINEAR_API_TOKEN` only, no
   file flags) and the comments-vs-descriptions writing style live in the
   `linear-cli` skill — it loads whenever Linear work triggers it.
+- **IT and access requests** (Serval, #help-it, Vercel team roles, app
+  access): load Kit's `help-it` skill (`mcp__kit__load_skill`) and follow
+  it, but post and reply through the `slack` server, not Kit's Slack.
+  Kit's skill tools need the `skills` OAuth scope on the `kit` entry in
+  `~/.pi/agent/mcp.json`; if `load_skill` is missing, run
+  `/mcp logout kit` then `/mcp login kit`.
 
 ## Secrets
 
