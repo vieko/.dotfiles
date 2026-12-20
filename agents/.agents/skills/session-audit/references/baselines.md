@@ -329,3 +329,18 @@ old row so drift is visible.
 - Redactions: identifier 55% of 874 values (allowlist criterion met).
 - Corrections: 3 candidates, 1 kept by label rule, 3 on reading (left a
   step to the user or a queue).
+
+## Week 51 (2026-12-13 14:09 to 2026-12-20 14:09, 7 days incl. weekend), PHYREXIA
+
+- 67 sessions with turns, 3,446 assistant turns, 296 user turns. True
+  $326 (= pi-reported); opus-only $0.73/ut. Fable familiars $119 (36%).
+- Split: cacheRead $108, cacheWrite $157 (write > read), output $61.
+  1h TTL net -$4 (first negative; premium $59 vs avoided $55).
+- Context: 28% of turns >= 200K carried 34% of spend; max 520K.
+- Misses: idle 46 ($47); unexplained 23 ($28; opus 0.65%): 12 ($19)
+  pi 1.10 codemode "connecting" flip, 5 ($4) sigil tools added late.
+- Hard stops: 15 timeouts in DarkWake (reminder woke a session while
+  the Mac slept), 2 x 429, 12 aborts.
+- Counsel 10 consults, $11.06 (3.4%), all revise.
+- Familiars 15 window, 0 `-P`, not steered 53%.
+- anvil 8 runs, 6 passed, 2 void (scope), $3.40.

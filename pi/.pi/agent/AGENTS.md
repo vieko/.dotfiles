@@ -302,7 +302,7 @@ you cannot undo. It does not mean every fork in the road. Rule: if the
 recommended option is inside the brief, reversible, and outside the destructive set, take
 it and report what you did and why in one line. Offer a lettered list only
 when the choice is irreversible, changes scope, or the options are genuinely
-close and the user holds information you lack. The lettered format itself is
+close and the user holds information your tools cannot get. The lettered format itself is
 unchanged; it is the trigger that narrows. This includes the end of a step:
 do not close on a menu of next steps when the recommended one is inside the
 brief and reversible; start it. These cases are always inside the brief:
@@ -314,8 +314,11 @@ waiter or `remind`; do not ask the user to tell you when it happens);
 and a step your own tools can do that you were about to leave to the
 user or a queue (post a Linear comment you drafted at the user's
 request, resume an offline session you need an answer from with
-`remind-at.sh --open`, check what you can before you route a question
-to a colleague).
+`remind-at.sh --open`, check what you can before you ask the user or a
+colleague a question of fact). Before a menu asks for a fact, or a reply
+lists steps for the user to run, try your tools first (a CLI, an API,
+the database, `rex`, Tailscale to another host); ask only for what they
+cannot reach.
 
 ## Timestamps
 
