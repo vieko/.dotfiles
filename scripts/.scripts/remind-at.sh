@@ -422,6 +422,9 @@ cmd_now() {
   echo "[OK] firing $slug now"
 }
 
+# Full wake = graphics capability on. A dark wake has only CPU and network.
+full_wake() { /usr/bin/pmset -g systemstate 2>/dev/null | /usr/bin/grep -q Graphics; }
+
 # Runs under launchd. Must not exit on error before the final bootout.
 cmd_fire() {
   local slug=$1 label="$LABEL_PREFIX.$1" meta="$STATE_DIR/$1.meta"
@@ -433,6 +436,15 @@ cmd_fire() {
   local now late out rc msg name
   now=$(date +%s)
   if (( now < DUE )); then log "$slug" "loaded, not due until $(date -r "$DUE" '+%Y-%m-%d %H:%M %Z')"; exit 0; fi
+  # launchd also fires in a dark wake (Mac asleep, no display). A brief
+  # sent then starts a turn whose request dies when the Mac sleeps again
+  # seconds later: 14 timeouts on 2026-12-14. Wait for a full wake.
+  if ! full_wake; then
+    log "$slug" "due in a dark wake; waiting for a full wake"
+    while ! full_wake; do sleep 20; done
+    log "$slug" "full wake; delivering"
+    now=$(date +%s)
+  fi
   late=$(( now - DUE ))
   if (( late > 30 * 86400 )); then
     log "$slug" "more than 30 days late; dropping without delivery"

@@ -75,6 +75,11 @@ converges on pi-reported $ and the repricing note can be dropped.
      per live session (~$1.30; 5 misses, $6.43 on 11-15/16): accepted
      2026-11-16 as the cost of developing sigil on PHYREXIA. Count them,
      do not propose a fix.
+     Since pi 1.10 the common case is the codemode "connecting" flip:
+     servers are listed as `(connecting: ...)` at start, and the
+     append when they connect is a full rewrite (cacheRead falls to
+     ~9K; week 51: 12 misses, $19, mostly fable familiars). Reported
+     as pi#13419; count them until it is fixed.
    - `modelswitch` / `compaction`: expected, small.
 4. **Models.** Per-model unexplained-miss rate should be roughly equal; an
    outlier model points at its provider path.
@@ -267,7 +272,9 @@ measure.
 - **sonnet-5 edit loss**: `-m sonnet` dispatches keep feeding the A/B;
   report the malformed-edit rate if any ran.
 - **1h TTL net**: +$362 (wk 36) then +$120/12d (wks 37-38). If it goes
-  negative, `PI_CACHE_RETENTION=long` comes off.
+  negative, `PI_CACHE_RETENTION=long` comes off. Week 51: -$4 (first
+  negative; short fable familiars, few 5-60 min gaps). Kept one more
+  week on 12-20: if week 52 is below zero too, take it off.
 - **`cacheWarming: "idle"`**: closed 2026-09-29. Never fired on a 1h tier
   (refresh at 54 min vs a fixed 30 min idle cap; pi#10180). Pi 1.5.1 made
   `"idle"` the default with the same cap, so `settings.base.json` pins
@@ -311,5 +318,6 @@ opus-5.5), dotfiles extensions `gateway-routing.ts` and `context-cost.ts`
 "posted closes the loop", matter-of-fact lettered options (pi-prose 0.3.1),
 model picker trimmed to 6 per host (09-22), sigil#77 (board name in
 tool descriptions), pi-redact#4 (echo hiding rewrites sent messages),
-habit-nudges `stale` key (11-01), static MCP `description` rule (11-09). Check their state before
+habit-nudges `stale` key (11-01), static MCP `description` rule (11-09), pi#13419 (codemode
+"connecting" flip), remind-at waits for a full wake (12-20). Check their state before
 re-recommending.
