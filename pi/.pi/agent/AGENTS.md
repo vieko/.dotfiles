@@ -163,14 +163,17 @@ these repos the second word only added a turn.
 **`~/dev/gtm`**: the user has a standing instruction (2026-11-29): merge
 when the required checks are green and the review is approved, without
 waiting for a reply. When you open the PR, post its Slack one-liner
-yourself (2026-12-18) as a reply in today's daily PR thread in
+yourself (2026-12-18) as a reply in the current PR thread in
 `#team-gtm-engineering`, through the Slack MCP server (posts show "via
-Pi"). Read the channel before you decide: when there is no daily
-thread (weekends, holidays), a team member often posts a weekend or
-special PR thread (e.g. `:gtm-eng: Weekend PR thread`, 2026-12-19);
-post there. Never start a thread or post a top-level message: if no
-daily, weekend or special PR thread from today is in the channel, tell
-the user and do not post. A draft PR
+Pi"). Read the channel before you decide. On a working day the current
+thread is today's daily thread. On a weekend or holiday, a team member
+often posts one thread for the whole stretch, on its first day (e.g.
+`:gtm-eng: Weekend PR thread` on Saturday 2026-12-19, used on Sunday;
+a `Holiday PR thread` the same way): it stays current until the next
+daily thread appears, so post there even when it is days old. Never
+start a thread or post a top-level message: if the newest PR thread is
+a daily thread from an earlier working day, or there is none, tell the
+user and do not post. A draft PR
 posts `:pr-draft:`; edit that reply to `:pr:` when the PR is ready.
 The merge waits for the post (gtm's "do not merge until it is posted"
 rule). Put the one-liner and its permalink in your announcement. When you
