@@ -259,6 +259,11 @@ Rules:
   end state and a gate; a brief needs steering or judgment. Name the file
   by its content (`-spec.md` / `-brief.md`). If a spec has no gate, write
   one or call it a brief.
+- **A brief sets no dollar budget.** Nothing meters a familiar's spend
+  while it works, so a line like "budget $5" stops nothing; on 2026-12-20
+  four familiars passed theirs and two stopped short of a merge for it.
+  Ask for the spend in the report instead. For golems the enforced cap
+  is anvil's attempt limit (`-n`).
 - **Run anvil inline only if it ends well inside the tool timeout.** A
   timeout kills anvil with no exit path and leaves the record `running`.
   A fable base or a slow gate goes through `summon-golem.sh`.
