@@ -222,7 +222,7 @@ if ! pi --list-models 2>/dev/null | awk -v p="$PROVIDER" -v m="$model_id" '$1 ==
 fi
 
 prompt="${*:-Read $brief_abs and execute it exactly.}"
-[[ $approval_inbox -eq 1 ]] && prompt+=" APPROVAL INBOX: gated steps (git push, gh pr create or merge, deploys, migrations) wait for the user's answer. Run them as usual and wait; a block means the user denied it or the request expired, so report it and do not try another way."
+[[ $approval_inbox -eq 1 ]] && prompt+=" APPROVAL INBOX: gated steps (git push, gh pr create or merge, deploys, migrations) wait for the user's answer. Start each gated command with a one-line comment that tells the user why, in plain words, e.g. '# why: bring PR #123 up to date with main before review' on its own line; the approval shows it. Run them as usual and wait; a block means the user denied it or the request expired, so report it and do not try another way."
 
 # Report-back injection (2026-08-20 post-mortem). Two observed failure modes:
 # fam-2649's brief omitted the report-back mechanism entirely (finished

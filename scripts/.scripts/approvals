@@ -30,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(realpathSync(fileURLToPath(import.meta.url)));
 const lib = join(here, "..", "..", "pi", ".pi", "agent", "extensions", "destructive-guard", "approvals.mjs");
 const { decide, effectiveStatus, list, read, validId } = await import(pathToFileURL(lib).href);
+const { alertData } = await import(pathToFileURL(join(dirname(lib), "context.mjs")).href);
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -46,30 +47,20 @@ function age(ms) {
 }
 
 /**
- * One macOS alert. Text goes through the environment, not argv: SentinelOne
- * kills a process with a long argv element, and env avoids AppleScript quoting.
- *
- * The alert takes focus, so keys typed for another window land in it. It is a
- * `display dialog` with a text box, no default button and no cancel button:
- * typed text goes into the box, and Return, Escape and Space press nothing
- * (tested 2026-12-22). A `display alert` with no default button makes the
- * rightmost button the default, and Return then approves; a Deny default let
- * typing deny requests. Only a click (or Tab then Space) answers.
+ * One macOS alert: approvals-alert.js, a native alert with a bold headline,
+ * a facts grid, and buttons no key can press (see its header). Data goes
+ * through the environment, not argv: SentinelOne kills a process with a long
+ * argv element.
  */
-function showAlert(title, msg, giveUpSec, beep) {
-	const osa = `${beep ? "beep\n" : ""}set r to display dialog (system attribute "APPROVAL_MSG") with title (system attribute "APPROVAL_TITLE") default answer "" buttons {"Deny", "Approve"} giving up after ${giveUpSec}
-if gave up of r then return "gave-up"
-return button returned of r`;
-	const child = spawn("/usr/bin/osascript", ["-"], {
-		env: { ...process.env, APPROVAL_TITLE: title, APPROVAL_MSG: msg },
-		stdio: ["pipe", "pipe", "pipe"],
+function showAlert(data) {
+	const child = spawn("/usr/bin/osascript", ["-l", "JavaScript", join(here, "approvals-alert.js")], {
+		env: { ...process.env, APPROVAL_JSON: JSON.stringify(data) },
+		stdio: ["ignore", "pipe", "pipe"],
 	});
 	let stdout = "";
-	let stderr = "";
 	child.stdout.on("data", (d) => (stdout += d));
-	child.stderr.on("data", (d) => (stderr += d));
-	child.stdin.end(osa);
-	const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, stdout, stderr })));
+	child.stderr.on("data", () => {});
+	const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, stdout })));
 	return { child, done };
 }
 
@@ -103,7 +94,13 @@ switch (cmd) {
 		const now = Date.now();
 		for (const r of rows) {
 			const cmdText = r.command.length > 100 ? `${r.command.slice(0, 100)}…` : r.command;
-			process.stdout.write(`${r.id}  ${r.status.padEnd(8)}  ${age(now - r.created).padStart(4)}  ${r.rule}  ${cmdText}\n`);
+			const head = r.summary?.headline ?? `${r.rule}  ${cmdText}`;
+			const risk = r.summary?.risk === "high" ? "  [high risk]" : "";
+			process.stdout.write(`${r.id}  ${r.status.padEnd(8)}  ${age(now - r.created).padStart(4)}  ${head}${risk}\n`);
+			const facts = r.summary?.facts?.filter(([k]) => k && k !== "Folder") ?? [];
+			for (const [k, v] of facts) process.stdout.write(`${" ".repeat(14)}${k}: ${v}\n`);
+			if (r.summary?.why) process.stdout.write(`${" ".repeat(14)}Why: ${r.summary.why}\n`);
+			if (r.summary) process.stdout.write(`${" ".repeat(14)}$ ${cmdText}\n`);
 			if (r.cwd) process.stdout.write(`${" ".repeat(14)}in ${r.cwd}\n`);
 		}
 		break;
@@ -123,15 +120,11 @@ switch (cmd) {
 	case "prompt": {
 		const r = read(needId());
 		if (!r || effectiveStatus(r) !== "pending") break;
-		const cmdText = r.command.length > 300 ? `${r.command.slice(0, 300)}…` : r.command;
-		const msg = `${r.reason}.\n\n${cmdText}${r.cwd ? `\n\nin ${r.cwd}` : ""}\n\nRequest ${r.id}. Click a button to answer; keys typed here press nothing.`;
 		const remindMs = Number(process.env.APPROVAL_REMIND_MS) || 5 * 60_000;
 		const second = remindAt(r, remindMs);
 		let reminded = Date.now() >= second;
 		for (;;) {
-			const left = r.expires - Date.now();
-			const title = reminded ? `Expires in ${Math.max(1, Math.round(left / 60_000))} min: approve ${r.rule}?` : `Approve ${r.rule}?`;
-			const { child, done } = showAlert(title, msg, Math.max(1, Math.round(left / 1000)), reminded && second !== Infinity);
+			const { child, done } = showAlert({ ...alertData(r, { reminded }), beep: reminded && second !== Infinity });
 			// The alert follows the request: when the user answers it elsewhere (the Sigil
 			// overview, the CLI) or it expires, the alert closes instead of waiting for a click.
 			let swap = false;
@@ -145,14 +138,14 @@ switch (cmd) {
 			}, 1000);
 			const { stdout } = await done;
 			clearInterval(watch);
-			// A kill ends osascript on a signal (code null), so it never reads as a Deny click.
+			// A kill ends osascript before it prints, so it never reads as a click.
 			if (swap) {
 				reminded = true;
 				continue;
 			}
 			const button = stdout.trim();
-			if (button === "Approve") decide(r.id, "approved", "alert");
-			else if (button === "Deny") decide(r.id, "denied", "alert");
+			if (button === "approve") decide(r.id, "approved", "alert");
+			else if (button === "deny") decide(r.id, "denied", "alert");
 			break;
 		}
 		break;
