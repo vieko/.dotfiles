@@ -15,9 +15,12 @@ segment). Use the normalized `TEAM-N` everywhere below. Anything after `$1` in
 `linearis` fallback):
 
 1. Read the issue with Linear MCP from one `codemode` script:
-   `mcp__linear__get_issue({ id, includeRelations: true })` (relations are
-   off by default) and `mcp__linear__list_comments` in parallel; `get_issue`
-   has no comments. Sub-issues: `list_issues({ parentId: id })`. Read each
+   `mcp__linear__RetrieveEntities({ entities: [{ type: "Issue", id }],
+   selectByType: { Issue: { identifier: true, title: true, status: true,
+   assignee: true, project: true, labels: true, description: true,
+   parentIssue: true, subIssues: { select: { identifier: true, title: true,
+   status: true } }, relations: true, comments: { select: { body: true,
+   author: true } } } } })`. Read each
    related or parent issue that the description or comments point at, at
    least its title, state, and description. If MCP is not authenticated, use
    `linear issues read TEAM-N` (fall back to `--api-token "$LINEAR_API_KEY"`

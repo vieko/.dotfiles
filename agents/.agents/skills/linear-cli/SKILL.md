@@ -16,32 +16,53 @@ workspace-sanctioned agent route now that personal API keys are disabled,
 needs no shell key, resolves `assignee: "me"`, and its default payloads are
 2-3x smaller than linearis's full-object dumps (measured 2026-09-24: list
 8.8 KB vs 23 KB, read 5 KB vs 11 KB; latency equal or better). Trim with
-`fields: [...]` on `list_issues`. If the server shows as needing sign-in,
+`select: {...}` on `ListIssues`. If the server shows as needing sign-in,
 ask the user to run `/mcp login linear` (or `pi mcp login linear` in a
 shell); don't try to authenticate for them.
 
 ### Linear MCP from codemode (local additions -- keep when regenerating)
 
-The server's own instructions cover save_* create-or-update, `"me"`,
-pagination, and per-team labels. These are the mistakes sessions keep
-making that the server does not warn about:
+The server was rewritten by 2026-12 (183 PascalCase tools; the old
+snake_case `list_issues` / `save_issue` / `list_cycles` /
+`list_comments` / `whoami` are gone). These are the mistakes sessions
+make that the server does not warn about (checked 2026-12-21):
 
-- Tool names: `list_issues`, `get_issue`, `save_issue` (create and
-  update; there is no `create_issue`), `list_comments` (`get_issue` has
-  no comments), `save_comment`, `list_projects`, `list_custom_views`,
-  `list_issue_labels`, `list_issue_statuses`, `whoami`. Unsure of a
-  signature: `return await api("linear.save_issue")`, or search with
-  `return await api({ query: "cycle", namespace: "linear" })` (pi >=
-  1.9.0; ask for several at once). `tools.mcp__linear` is the namespace,
+- Tool names: `ListIssues`, `RetrieveEntities` (get one or up to 10 by
+  `GTMENG-123`, with comments), `CreateIssue`, `UpdateIssue`,
+  `BulkUpdateIssue` (same change on up to 100), `PostComment`,
+  `ListCycles`, `ListIssueViews`, `ListProjects`, `ListIssueLabels`,
+  `GetCurrentUser`. Signatures: `return await api("ListIssues",
+  "UpdateIssue")`; search: `return await api({ query: "cycle",
+  namespace: "mcp__linear" })`. `tools.mcp__linear` is the namespace,
   not a callable tool.
-- `list_issues` `fields` is a fixed enum: `id` is the identifier
-  (`GTMENG-123`, there is no `identifier`), and the state is `status`,
-  not `state`. The `state` filter argument is separate and fine.
-- Results come back as `r.content[0].text`, a JSON string: `JSON.parse` it.
-- `labels` on `save_issue` must already exist on the team and replaces
-  the full set; use `addLabels`. Check names with `list_issue_labels`.
-- `prepare_attachment_upload` needs the target `issue` (it adds to the
-  issue's Resources); `prepare_file_upload` returns markdown to embed.
+- `ListIssues` needs a `view`: `{type: "CustomView", id}`, `{type:
+  "Cycle", cycleId}`, `{type: "User", userId, facet: "assigned"}`,
+  `{type: "All"}`. No `"me"`: get the UUID from `GetCurrentUser`
+  (Vieko: `ed9c0bc0-0e38-44a6-a020-59d2fd7ac474`).
+- `filter` uses `$is` / `$not` / `$after` / `$before`:
+  `{statusType: {$is: "started"}}`, `{completedAt: {$after:
+  "2026-12-13"}}` (calendar date, not a timestamp). The field is
+  `statusType` or `status`, never `state`. There is no `number` filter:
+  fetch by identifier with `RetrieveEntities`.
+- `select: {identifier: true, status: true, ...}` picks fields; an unknown
+  field fails with the list of valid ones. The parent is `parentIssue`.
+- Read `r.structuredContent` (an object), not `content[0].text` (YAML-ish
+  text). Lists are `{totalCount, page: {offset, count}, issues}`: page
+  with `skip` until `skip >= totalCount`; there is no `hasNextPage` (max
+  `limit` 50).
+- List fields (`subIssues`, `comments`) are windowed objects, `{page:
+  {totalCount, hasMore}, items}`. `subIssues.length` is undefined: a
+  saga check is `subIssues.page.totalCount > 0`.
+- Comments: `RetrieveEntities({entities: [{type: "Issue", id}],
+  selectByType: {Issue: {comments: {select: {body: true, author: true}}}}})`;
+  replies come nested. A Slack-synced thread is the root comment whose
+  body starts "This comment thread is synced"; reply with
+  `PostComment({target: {type: "Comment", id: <root id>}, body})`.
+- `UpdateIssue({issue: {id}, cycle: {id} | {type: "current"} | null})`
+  sets or clears the cycle. `labels` is delta ops (`[{type: "add",
+  labels: [{name}]}]`), not a replacement set.
+- `PrepareFileUpload` returns markdown to embed; `CreateAttachmentFromUpload`
+  adds it to an issue's Resources.
 
 **Use linearis (the rest of this file) for shell scripts, cron, one-liners in
 `bash`, agents without MCP, or when MCP isn't authenticated.** It runs on the
@@ -265,7 +286,7 @@ keep them in sync with this table when a filter changes.
   day, so before this rule the cycle charts showed about 3% of my work.
   When you move one of my GTMENG issues to a started state, or file one
   and do it in the same session, set `cycle` to the active cycle
-  (MCP `save_issue` takes `cycle`). After a merge, the agent checks the
+  (MCP `UpdateIssue` takes `cycle`). After a merge, the agent checks the
   merged issue through MCP (`pr-merge.sh` only names it), and `linear-cycle-sync.sh --apply`, run once a day from the first login shell (`.bash_profile`), sweeps the rest (started,
   or completed since the cycle began; no saga parents). Backlog and
   unstarted Todo stay out: putting planned Todo work into the current or
@@ -283,7 +304,8 @@ keep them in sync with this table when a filter changes.
 - **Grooming** is the `/groom` prompt (`/groom close` at cycle end): it
   reads every view, proposes, and applies only what Vieko picks.
 - **Views are writable only through GraphQL.** Linear MCP lists views
-  (`list_custom_views`) but cannot edit them, and it returns metadata, not
+  (`ListIssueViews`) and their issues (`ListIssues` with `view: {type:
+  "CustomView", id}`), but `UpdateIssueView` is not tested here, and it returns metadata, not
   filters. Read `customView(id) { filterData issues { nodes { ... } } }`;
   write `customViewUpdate(id, input: { filterData, description })`. Cycle
   filters use `cycle: { or: [{ isActive: { eq: true } }, { isNext: { eq: true } }] }`
@@ -293,8 +315,9 @@ keep them in sync with this table when a filter changes.
 - **Replying to an Ask reaches Slack only inside the synced thread.** The
   root comment "This comment thread is synced to ... Slack" has
   `syncedWith { service }` set. Post the reply with `commentCreate(input:
-  { issueId, parentId: <that root id>, body })`. A top-level comment
-  (MCP `save_comment` without a parent) stays in Linear only. Replies post
+  { issueId, parentId: <that root id>, body })`. MCP: `PostComment({target: {type:
+  "Comment", id: <root id>}, body})`. A top-level comment (target the
+  Issue) stays in Linear only. Replies post
   as Vieko, so draft them and get approval first; `@displayName` in the
   body resolves to a mention.
 

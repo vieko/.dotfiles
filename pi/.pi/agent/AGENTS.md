@@ -203,7 +203,7 @@ Sequence:
    MCP server. Read the issue after the merge:
    it should be Done (move it only if it did not move, and never in the
    same parallel batch as the merge), and in the active cycle (set
-   `cycle` with `save_issue` if not; GTMENG has cycle auto-add off). Close
+   `cycle` with `UpdateIssue` if not; GTMENG has cycle auto-add off). Close
    any construct window (`fam-*`, `golem-*`) for that issue with
    `~/.scripts/construct-term.sh close <name>`, and report the merge SHA
    in one line.
