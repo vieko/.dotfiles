@@ -14,7 +14,7 @@ permissions:
 env:
   # The pi release the extensions are typechecked against. /pi-update bumps
   # it together with the local install.
-  PI_VERSION: "1.10.0"
+  PI_VERSION: "1.11.0"
 
 jobs:
   checks:
