@@ -5,7 +5,8 @@
 # Usage: .githooks/checks.sh [--typecheck]
 #
 #   always       destructive-guard, tab-title, session-audit, golem-lane,
-#                construct-term, pr-merge and remind-at unit tests
+#                construct-term, pr-merge, slack-pr-mark and remind-at
+#                unit tests
 #                (remind-at: macOS only, skipped elsewhere);
 #                verbs.json in sync with the Claude settings.base.json
 #   --typecheck  also pi-typecheck.sh on this checkout's extensions only
@@ -38,6 +39,7 @@ step "session-audit tests" node --test agents/.agents/skills/session-audit/scrip
 step "golem lane tests" node --test scripts/sandbox/golem-request.test.mjs
 step "construct-term tests" node --test scripts/.scripts/tests/construct-term.test.mjs
 step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
+step "slack-pr-mark tests" node --test scripts/.scripts/tests/slack-pr-mark.test.mjs
 step "remind-at tests" node --test scripts/.scripts/tests/remind-at.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
 

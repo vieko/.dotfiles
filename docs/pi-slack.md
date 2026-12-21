@@ -17,7 +17,7 @@ Add this to `~/.pi/agent/mcp.json` under `mcpServers`:
   "oauth": {
     "clientId": "12364000946.12917726048386",
     "callbackUrl": "http://localhost:3119/callback",
-    "scope": "chat:write channels:history channels:read users:read"
+    "scope": "chat:write channels:history channels:read users:read reactions:write"
   }
 }
 ```
@@ -31,8 +31,11 @@ The `scope` above posts, reads public channels, and looks up users. Slack's
 server lists every scope it knows, so `scope` must be set: without it the
 sign-in asks for scopes the app does not have and Slack refuses it.
 
-These four are all the app has, to keep Vercel's Slack security review
-small. Private channels, DMs, files and the rest need the scope added to
+These five are all the app has, to keep Vercel's Slack security review
+small. `reactions:write` is for `scripts/.scripts/slack-pr-mark.mjs`,
+which reacts `:merged:` on a gtm PR one-liner; Slack's MCP server has no
+reaction or edit tool, so that script calls the Slack API with the token
+Pi stored at sign-in (editing your own message needs only `chat:write`). Private channels, DMs, files and the rest need the scope added to
 the app and a new review; ask the app owner. `search:read.*` scopes are on
 Vercel's deny list, so Slack's search tools do not work through this app;
 read a channel's history instead.
@@ -61,7 +64,7 @@ use Pi with Slack through a personal provider account.
 ## The app
 
 Internal app "Pi", client ID `12364000946.12917726048386`, owner Vieko
-Franetovic. Manifest: the four user scopes above,
+Franetovic. Manifest: the five user scopes above,
 `is_mcp_enabled: true` (Agents > Slack MCP Server),
 `pkce_enabled: true`, `token_rotation_enabled: true`, redirect
 `http://localhost:3119/callback`, no bot user. Workspace admins approve it
