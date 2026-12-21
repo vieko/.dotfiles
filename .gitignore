@@ -10,6 +10,9 @@ scripts/sandbox/.env.local
 agents/.agents/skills/anvil
 # Written by `rex skill setup` (macOS with Rex); regenerate per machine.
 agents/.agents/skills/rex
+# Installed skills, not ours: a full copy of the deepsec repo, and a link into the terminal-browser app.
+agents/.agents/skills/deepsec/
+agents/.agents/skills/terminal-browser
 cargo/.cargo/*
 !cargo/.cargo/env
 hypr/.config/hypr/host.conf
