@@ -187,6 +187,42 @@ export function list({ dir = approvalsDir(), all = false, now = Date.now() } = {
 }
 
 /**
+ * Wait for the answer in the inbox and in the session's own dialog at once.
+ * Pi reports the open dialog to Rex as a blocked permission status, so the
+ * tab shows it on the desktop and on mobile, and only keys typed in that pane
+ * answer it. The dialog writes its answer to the inbox; the first answer wins,
+ * and an answer elsewhere (Sigil, CLI) closes the dialog. The inbox stays the
+ * one source of truth, so the hash check in waitFor covers both.
+ * @param {{ id: string, hash: string, expires: number }} req
+ * @param {(o: { timeout: number, signal: AbortSignal }) => Promise<boolean>} confirm
+ * @returns {Promise<"approved" | "denied" | "expired" | "aborted">}
+ */
+export async function waitWithDialog(req, confirm, { dir = approvalsDir(), signal, pollMs = 1000 } = {}) {
+	const ac = new AbortController();
+	const stop = () => ac.abort();
+	if (signal?.aborted) return "aborted";
+	signal?.addEventListener?.("abort", stop);
+	const answer = waitFor(req.id, req.hash, { dir, signal: ac.signal, pollMs });
+	const dialog = Promise.resolve()
+		.then(() => confirm({ timeout: Math.max(1000, req.expires - Date.now()), signal: ac.signal }))
+		.then(
+			(ok) => {
+				// A closed dialog (answered elsewhere, aborted) or a timeout records nothing.
+				if (ac.signal.aborted || Date.now() >= req.expires) return;
+				decide(req.id, ok ? "approved" : "denied", "dialog", { dir });
+			},
+			() => {},
+		);
+	try {
+		return await answer;
+	} finally {
+		signal?.removeEventListener?.("abort", stop);
+		ac.abort();
+		await dialog;
+	}
+}
+
+/**
  * Wait for the answer to a request the caller made. Resolves "approved" only
  * when the stored hash is the hash of the call the caller holds.
  * @returns {Promise<"approved" | "denied" | "expired" | "aborted">}

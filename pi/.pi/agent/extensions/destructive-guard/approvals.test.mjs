@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { askVia, decide, describeCall, pushDir, hashCall, list, read, request, waitFor } from "./approvals.mjs";
+import { askVia, decide, describeCall, pushDir, hashCall, list, read, request, waitFor, waitWithDialog } from "./approvals.mjs";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "approvals-"));
 const call = { tool: "bash", input: { command: "git push origin main" }, rule: "inbox-write", reason: "git push publishes commits" };
@@ -61,6 +61,53 @@ test("waitFor stops on abort and on expiry", async () => {
 	assert.equal(await waitFor(req.id, req.hash, { dir, pollMs: 10, signal: ac.signal }), "aborted");
 	const short = request({ ...call, dir, waitMs: 20 });
 	assert.equal(await waitFor(short.id, short.hash, { dir, pollMs: 10 }), "expired");
+});
+
+/** A fake dialog: answers after `ms`, or resolves false when it is closed first. */
+const dialog = (answer, ms, seen = {}) => ({ timeout, signal }) =>
+	new Promise((resolve) => {
+		seen.timeout = timeout;
+		const t = setTimeout(() => resolve(answer), ms);
+		signal.addEventListener("abort", () => {
+			seen.closed = true;
+			clearTimeout(t);
+			resolve(false);
+		});
+	});
+
+test("the dialog's answer goes to the inbox and wins", async () => {
+	const dir = fresh();
+	const yes = request({ ...call, dir });
+	const seen = {};
+	assert.equal(await waitWithDialog(yes, dialog(true, 20, seen), { dir, pollMs: 10 }), "approved");
+	assert.equal(read(yes.id, dir).by, "dialog");
+	assert.ok(seen.timeout > 25 * 60_000, "the dialog waits as long as the request");
+	const no = request({ ...call, dir });
+	assert.equal(await waitWithDialog(no, dialog(false, 20), { dir, pollMs: 10 }), "denied");
+	assert.equal(read(no.id, dir).status, "denied");
+});
+
+test("an answer elsewhere closes the dialog and is not overwritten", async () => {
+	const dir = fresh();
+	const req = request({ ...call, dir });
+	const seen = {};
+	setTimeout(() => decide(req.id, "approved", "cli", { dir }), 20);
+	assert.equal(await waitWithDialog(req, dialog(true, 10_000, seen), { dir, pollMs: 10 }), "approved");
+	assert.ok(seen.closed);
+	assert.equal(read(req.id, dir).by, "cli");
+});
+
+test("a dialog that times out or is aborted records nothing", async () => {
+	const dir = fresh();
+	const short = request({ ...call, dir, waitMs: 30 });
+	// The dialog times out after the request expires and returns false, like Pi's confirm.
+	assert.equal(await waitWithDialog(short, dialog(false, 60), { dir, pollMs: 10 }), "expired");
+	assert.equal(read(short.id, dir).status, "pending");
+	const ac = new AbortController();
+	const req = request({ ...call, dir });
+	setTimeout(() => ac.abort(), 20);
+	assert.equal(await waitWithDialog(req, dialog(true, 10_000), { dir, pollMs: 10, signal: ac.signal }), "aborted");
+	assert.equal(read(req.id, dir).status, "pending");
 });
 
 test("the inbox flag asks in the inbox, also in a session with a UI", () => {

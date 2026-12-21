@@ -14,8 +14,11 @@
  * Approval inbox (approvals.mjs): with PI_APPROVAL_INBOX=1 (`summon-familiar.sh
  * -A`) a session holds a `confirm` call instead of blocking it or asking in
  * its own window (a window familiar's dialog expires unseen),
- * writes a request the Sigil overview and the `approvals` CLI show, opens a
- * macOS alert, and runs the call only after the user approves it. It waits
+ * writes a request the Sigil overview and the `approvals` CLI show, and runs
+ * the call only after the user approves it. A session with a UI also opens
+ * its own dialog, which Rex shows as a blocked permission on the tab (desktop
+ * and mobile); the first answer wins. A session with no UI (print mode) opens
+ * a macOS alert instead, since Rex cannot see it. It waits
  * PI_APPROVAL_WAIT_MS (default 30 min). The flag also makes plain pushes and
  * PR creates and merges ask. Without the flag nothing changes.
  *
@@ -29,7 +32,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { askVia, DEFAULT_WAIT_MS, describeCall, pushDir, request, waitFor } from "./approvals.mjs";
+import { askVia, DEFAULT_WAIT_MS, describeCall, pushDir, request, waitFor, waitWithDialog } from "./approvals.mjs";
 import { checkToolCall } from "./match.mjs";
 
 const CONFIRM_MS = 60_000;
@@ -105,8 +108,18 @@ export default function (pi: ExtensionAPI) {
 				head,
 				waitMs,
 			});
-			alert(req.id);
-			const answer = await waitFor(req.id, req.hash, { signal: ctx.signal });
+			let answer: string;
+			if (ctx.hasUI) {
+				const body = `${hit.reason}\n\n  ${describe(input)}\n\nRun it? Also answerable in Sigil or with \`approvals approve ${req.id}\`.`;
+				answer = await waitWithDialog(
+					req,
+					({ timeout, signal }) => ctx.ui.confirm(`destructive-guard: ${hit.rule}`, body, { timeout, signal, blockedKind: "permission" }),
+					{ signal: ctx.signal },
+				);
+			} else {
+				alert(req.id);
+				answer = await waitFor(req.id, req.hash, { signal: ctx.signal });
+			}
 			if (answer === "approved") {
 				if (head && headOf(ctx.cwd, input) !== head) return tell("inbox-stale", `Approval request ${req.id} was for commit ${head.slice(0, 12)}, and HEAD moved since.`);
 				log("inbox-approved");
