@@ -18,7 +18,8 @@
  * the call only after the user approves it. A session with a UI also opens
  * its own dialog, which Rex shows as a blocked permission on the tab (desktop
  * and mobile); the first answer wins. A session with no UI (print mode) opens
- * a macOS alert instead, since Rex cannot see it. It waits
+ * a macOS alert instead, since Rex cannot see it. Every request has a summary
+ * (context.mjs): who asks, why, what goes out, where, and the risk. It waits
  * PI_APPROVAL_WAIT_MS (default 30 min). The flag also makes plain pushes and
  * PR creates and merges ask. Without the flag nothing changes.
  *
@@ -33,6 +34,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { askVia, DEFAULT_WAIT_MS, describeCall, pushDir, request, waitFor, waitWithDialog } from "./approvals.mjs";
+import { buildSummary, renderSummary } from "./context.mjs";
 import { checkToolCall } from "./match.mjs";
 
 const CONFIRM_MS = 60_000;
@@ -75,6 +77,19 @@ export default function (pi: ExtensionAPI) {
 	const inbox = process.env.PI_APPROVAL_INBOX === "1";
 	const waitMs = Number(process.env.PI_APPROVAL_WAIT_MS) || DEFAULT_WAIT_MS;
 
+	// The agent's last words before a call are the fallback for why it wants it.
+	let lastText: string | undefined;
+	pi.on("message_end", (event) => {
+		const m = event.message as { role?: string; content?: unknown };
+		if (m.role !== "assistant" || !Array.isArray(m.content)) return;
+		const text = m.content
+			.filter((c): c is { type: "text"; text: string } => c?.type === "text" && typeof c.text === "string")
+			.map((c) => c.text)
+			.join(" ")
+			.trim();
+		if (text) lastText = text;
+	});
+
 	pi.on("tool_call", async (event, ctx) => {
 		const input = (event.input ?? {}) as Record<string, unknown>;
 		const hit = checkToolCall(event.toolName, input, { inbox, cwd: ctx.cwd });
@@ -98,6 +113,16 @@ export default function (pi: ExtensionAPI) {
 		if (via === "block") return tell("no-ui", "It needs the user's yes, and this session has no UI to ask.");
 		if (via === "inbox") {
 			const head = headOf(ctx.cwd, input);
+			const command = describeCall(input);
+			const summary = await buildSummary({
+				rule: hit.rule,
+				reason: hit.reason,
+				command,
+				cwd: ctx.cwd,
+				dir: event.toolName === "bash" ? pushDir(command, ctx.cwd) : undefined,
+				session: pi.getSessionName() ?? ctx.sessionManager.getSessionName(),
+				lastText,
+			}).catch(() => undefined);
 			const req = request({
 				tool: event.toolName,
 				input,
@@ -106,14 +131,20 @@ export default function (pi: ExtensionAPI) {
 				address: process.env.PI_SESSION_ADDRESS,
 				cwd: ctx.cwd,
 				head,
+				summary,
 				waitMs,
 			});
 			let answer: string;
 			if (ctx.hasUI) {
-				const body = `${hit.reason}\n\n  ${describe(input)}\n\nRun it? Also answerable in Sigil or with \`approvals approve ${req.id}\`.`;
+				// The first title line is what Rex shows on the tab: the headline alone.
+				const headline = summary?.headline ?? `Approve ${hit.rule}?`;
+				const body = summary ? renderSummary(summary, { align: true, command: describe(input) }) : `${hit.reason}\n\n  ${describe(input)}`;
+				const title = `${headline}\n\n${body}\n\nAlso in Sigil, or: approvals approve|deny ${req.id}`;
+				const yes = summary?.action ?? "Approve";
 				answer = await waitWithDialog(
 					req,
-					({ timeout, signal }) => ctx.ui.confirm(`destructive-guard: ${hit.rule}`, body, { timeout, signal, blockedKind: "permission" }),
+					// Deny comes first, so a stray Enter in this pane is the safe answer.
+					async ({ timeout, signal }) => (await ctx.ui.select(title, ["Deny", yes], { timeout, signal, blockedKind: "permission" })) === yes,
 					{ signal: ctx.signal },
 				);
 			} else {
