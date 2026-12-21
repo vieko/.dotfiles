@@ -58,6 +58,9 @@ make that the server does not warn about (checked 2026-12-21):
   replies come nested. A Slack-synced thread is the root comment whose
   body starts "This comment thread is synced"; reply with
   `PostComment({target: {type: "Comment", id: <root id>}, body})`.
+- Writes take UUIDs only: `UpdateIssue`, `BulkUpdateIssue`, `PostComment`
+  and relation/parent fields reject `GTMENG-123`. Resolve with
+  `RetrieveEntities` first (10 per call; `e.id` is the UUID).
 - `UpdateIssue({issue: {id}, cycle: {id} | {type: "current"} | null})`
   sets or clears the cycle. `labels` is delta ops (`[{type: "add",
   labels: [{name}]}]`), not a replacement set.
