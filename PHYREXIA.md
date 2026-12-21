@@ -275,8 +275,9 @@ Rules:
   (Sigil overview, macOS alert, or `approvals list|approve|deny`). With
   `-A` plain pushes and PR creates and merges ask too, and a window
   familiar asks in the inbox, not in its own 60 s dialog. A held call
-  waits 30 minutes (`PI_APPROVAL_WAIT_MS`), with a second alert 5
-  minutes before it expires, then is blocked.
+  waits 2 hours (`PI_APPROVAL_WAIT_MS`), then is blocked. The macOS
+  alert (sessions with no window, remote familiars) opens again every 30
+  minutes and 5 minutes before the end.
 - **The Summoner speaks for the user within the brief.** pi-post stamps
   messages from the Familiar's parent; those cover scope changes and
   recoverable git steps in the Familiar's own worktree. Without a parent

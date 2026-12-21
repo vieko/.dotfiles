@@ -20,7 +20,28 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
-export const DEFAULT_WAIT_MS = 30 * 60_000;
+/**
+ * Two hours covers a meeting or an errand. Not overnight: only a push is
+ * pinned to a commit, so an old yes to a merge, deploy or post can be stale,
+ * and the agent sits idle until the answer or the expiry.
+ */
+export const DEFAULT_WAIT_MS = 2 * 3_600_000;
+
+/**
+ * When the macOS alert opens again after `now`: every `repeatMs` from the
+ * request's creation, and once `lastMs` before it expires. A repeat that would
+ * land in that last stretch is dropped, and so is the last alert of a request
+ * that lives no longer than twice `lastMs`. Times missed (the Mac slept) are
+ * skipped, not replayed. Infinity when no alert is left.
+ * @param {{ created: number, expires: number }} req
+ * @param {{ repeatMs: number, lastMs: number, now?: number }} o
+ */
+export function nextAlertAt(req, { repeatMs, lastMs, now = Date.now() }) {
+	const last = req.expires - req.created > 2 * lastMs ? req.expires - lastMs : req.expires;
+	const repeat = req.created + (Math.floor(Math.max(0, now - req.created) / repeatMs) + 1) * repeatMs;
+	if (repeat < last) return repeat;
+	return now < last && last < req.expires ? last : Infinity;
+}
 
 /**
  * Where a `confirm` call asks: the inbox whenever PI_APPROVAL_INBOX=1 is set,

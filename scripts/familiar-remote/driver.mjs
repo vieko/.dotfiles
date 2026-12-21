@@ -139,7 +139,7 @@ const familiarOf = (runId) => { const name = bySession.get(runId); return name ?
 const deps = {
   familiarOf, vmFor, approvals, ask, github: githubClient({ token: getGhToken() }),
   send: piPost, update: (name, patch) => store.update(name, patch), alert, logDir, secrets,
-  // Drills only: a short life for an approval request, so its expiry can be seen (default: the inbox's 30 minutes).
+  // Drills only: a short life for an approval request, so its expiry can be seen (default: the inbox's DEFAULT_WAIT_MS).
   waitMs: Number(process.env.REMOTE_FAMILIAR_DRILL_APPROVAL_MS) || undefined,
   notify: (name, text) => notify(name, text),
 };
