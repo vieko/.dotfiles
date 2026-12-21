@@ -20,7 +20,7 @@
  * and mobile); the first answer wins. A session with no UI (print mode) opens
  * a macOS alert instead, since Rex cannot see it. Every request has a summary
  * (context.mjs): who asks, why, what goes out, where, and the risk. It waits
- * PI_APPROVAL_WAIT_MS (default 30 min). The flag also makes plain pushes and
+ * PI_APPROVAL_WAIT_MS (default 2 h). The flag also makes plain pushes and
  * PR creates and merges ask. Without the flag nothing changes.
  *
  * Every hit appends a `guard` custom entry ({rule, tier, tool, outcome}; never

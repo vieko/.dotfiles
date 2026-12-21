@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { askVia, decide, describeCall, pushDir, hashCall, list, read, request, waitFor, waitWithDialog } from "./approvals.mjs";
+import { askVia, decide, describeCall, pushDir, DEFAULT_WAIT_MS, hashCall, list, nextAlertAt, read, request, waitFor, waitWithDialog } from "./approvals.mjs";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "approvals-"));
 const call = { tool: "bash", input: { command: "git push origin main" }, rule: "inbox-write", reason: "git push publishes commits" };
@@ -63,6 +63,24 @@ test("waitFor stops on abort and on expiry", async () => {
 	assert.equal(await waitFor(short.id, short.hash, { dir, pollMs: 10 }), "expired");
 });
 
+test("the alert repeats every 30 minutes and 5 minutes before expiry", () => {
+	const min = 60_000;
+	const times = (life, from = 0) => {
+		const out = [];
+		for (let now = from; ; ) {
+			now = nextAlertAt({ created: 0, expires: life * min }, { repeatMs: 30 * min, lastMs: 5 * min, now: now * min }) / min;
+			if (now === Infinity) return out;
+			out.push(now);
+		}
+	};
+	assert.deepEqual(times(DEFAULT_WAIT_MS / min), [30, 60, 90, 115]);
+	assert.deepEqual(times(30), [25]);
+	assert.deepEqual(times(8), []);
+	// After a sleep the missed ones are skipped.
+	assert.deepEqual(times(120, 75), [90, 115]);
+	assert.deepEqual(times(120, 117), []);
+});
+
 /** A fake dialog: answers after `ms`, or resolves false when it is closed first. */
 const dialog = (answer, ms, seen = {}) => ({ timeout, signal }) =>
 	new Promise((resolve) => {
@@ -81,7 +99,7 @@ test("the dialog's answer goes to the inbox and wins", async () => {
 	const seen = {};
 	assert.equal(await waitWithDialog(yes, dialog(true, 20, seen), { dir, pollMs: 10 }), "approved");
 	assert.equal(read(yes.id, dir).by, "dialog");
-	assert.ok(seen.timeout > 25 * 60_000, "the dialog waits as long as the request");
+	assert.ok(seen.timeout > DEFAULT_WAIT_MS - 60_000, "the dialog waits as long as the request");
 	const no = request({ ...call, dir });
 	assert.equal(await waitWithDialog(no, dialog(false, 20), { dir, pollMs: 10 }), "denied");
 	assert.equal(read(no.id, dir).status, "denied");

@@ -15,9 +15,9 @@
 // The guard starts the alert only for a session with no UI (print mode); a
 // session with a UI asks in its own pane, which Rex shows on the tab.
 //
-// The alert opens again, with a beep, 5 minutes before the request expires
-// (APPROVAL_REMIND_MS), so a buried first alert gets a second chance. Round 5
-// lost two requests to a 30-minute expiry with nobody at the Mac.
+// The alert opens again, with a beep, every 30 minutes (APPROVAL_REPEAT_MS)
+// and 5 minutes before the request expires (APPROVAL_REMIND_MS), so a buried
+// alert gets another chance. Round 5 lost two requests with nobody at the Mac.
 //
 // Agents never answer requests: the guard's approval-self rule blocks
 // `approvals approve|deny` from a tool call. Library: destructive-guard/approvals.mjs.
@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(realpathSync(fileURLToPath(import.meta.url)));
 const lib = join(here, "..", "..", "pi", ".pi", "agent", "extensions", "destructive-guard", "approvals.mjs");
-const { decide, effectiveStatus, list, read, validId } = await import(pathToFileURL(lib).href);
+const { decide, effectiveStatus, list, nextAlertAt, read, validId } = await import(pathToFileURL(lib).href);
 const { alertData } = await import(pathToFileURL(join(dirname(lib), "context.mjs")).href);
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -62,11 +62,6 @@ function showAlert(data) {
 	child.stderr.on("data", () => {});
 	const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, stdout })));
 	return { child, done };
-}
-
-/** When the second alert opens: `remindMs` before expiry, only for a request that lives more than twice that. */
-function remindAt(req, remindMs) {
-	return req.expires - req.created > 2 * remindMs ? req.expires - remindMs : Infinity;
 }
 
 function needId() {
@@ -120,18 +115,19 @@ switch (cmd) {
 	case "prompt": {
 		const r = read(needId());
 		if (!r || effectiveStatus(r) !== "pending") break;
-		const remindMs = Number(process.env.APPROVAL_REMIND_MS) || 5 * 60_000;
-		const second = remindAt(r, remindMs);
-		let reminded = Date.now() >= second;
+		const lastMs = Number(process.env.APPROVAL_REMIND_MS) || 5 * 60_000;
+		const repeatMs = Number(process.env.APPROVAL_REPEAT_MS) || 30 * 60_000;
+		let reminded = false;
 		for (;;) {
-			const { child, done } = showAlert({ ...alertData(r, { reminded }), beep: reminded && second !== Infinity });
+			const next = nextAlertAt(r, { repeatMs, lastMs });
+			const { child, done } = showAlert({ ...alertData(r, { reminded }), beep: reminded });
 			// The alert follows the request: when the user answers it elsewhere (the Sigil
 			// overview, the CLI) or it expires, the alert closes instead of waiting for a click.
 			let swap = false;
 			const watch = setInterval(() => {
 				const now = read(r.id);
 				if (!now || effectiveStatus(now) !== "pending") child.kill();
-				else if (!reminded && Date.now() >= second) {
+				else if (Date.now() >= next) {
 					swap = true;
 					child.kill();
 				}
