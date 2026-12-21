@@ -174,7 +174,12 @@ daily thread appears, so post there even when it is days old. Never
 start a thread or post a top-level message: if the newest PR thread is
 a daily thread from an earlier working day, or there is none, tell the
 user and do not post. A draft PR
-posts `:pr-draft:`; edit that reply to `:pr:` when the PR is ready.
+posts `:pr-draft:`. When the PR is ready, run
+`~/.scripts/slack-pr-mark.mjs <n> --ready` to edit it to `:pr:` (the
+Slack MCP server cannot edit). `pr-merge.sh` reacts `:merged:` on the
+one-liner after the merge; for a PR merged another way, run
+`slack-pr-mark.mjs <n> --merged`. If it exits 4 with an expired token,
+make any Slack MCP call (for example, read the thread) and run it again.
 The merge waits for the post (gtm's "do not merge until it is posted"
 rule). Put the one-liner and its permalink in your announcement. When you
 announce, start `pr-wait --for checks,review --detach --notify` and run

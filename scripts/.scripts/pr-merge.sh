@@ -34,6 +34,11 @@
 # through the Linear MCP server (global AGENTS.md, merge step 3), and
 # linear-cycle-sync.sh --apply (daily, from the login shell) sweeps the
 # cycle for merges made by hand.
+#
+# Slack (vercel/gtm only): after the merge it runs slack-pr-mark.mjs
+# --merged, which reacts :merged: on your one-liner in the PR thread. A
+# failure there (expired token, no one-liner) is a warning and does not
+# change the exit code. PR_MERGE_SLACK=0 skips it.
 
 # Cleanup safety: a worktree stays when a process has its cwd in it (lsof) or
 # it has uncommitted changes. The remote branch stays when an open PR uses it
@@ -129,6 +134,12 @@ else
 fi
 sha=$(field '.mergeCommit.oid // ""' | cut -c1-10)
 (( dry )) || echo "[OK] #$pr merged ${sha:+as $sha}"
+
+url=$(field .url)
+if (( !dry )) && [[ "$url" == https://github.com/vercel/gtm/pull/* && "${PR_MERGE_SLACK:-1}" != 0 ]]; then
+  if out=$(node "$here/slack-pr-mark.mjs" "$url" --merged 2>&1); then echo "$out"
+  else echo "[WARN] Slack :merged: not added: ${out//$'\n'/; }"; fi
+fi
 
 # Linear: name the issue (vieko/gtmeng-4761 -> GTMENG-4761); the caller checks it (see the header).
 if (( !dry )) && key=$(grep -oiE '[a-z]{2,10}-[0-9]+' <<<"$head" | head -1) && [[ -n "$key" ]]; then
