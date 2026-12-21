@@ -215,6 +215,12 @@ required checks.
 
 ## Tool & review notes
 
+- **Images on a PR comment** (a screenshot, a rendered artifact): run
+  `~/.scripts/pr-image-comment.sh <pr> <image>... --body <text>` from the
+  repo. It pushes the images to a `<user>/pr-assets` branch of that repo and
+  posts the comment, so they render only for people with repo access. Do not
+  use public hosts (Vercel Blob, gists) and do not ask the user to paste it.
+
 - **PR review style on vercel repos**: keep JSDoc and code-comment prose tight. State what + why; the code shows how. Multi-paragraph explanations on small helpers read as noise — file-level headers documenting non-obvious context are fine.
 - **Linear**: the installed CLI is linearis (not schpet's `linear-cli`). Its
   quirks (~1000-byte argv SIGKILL on PHYREXIA, `LINEAR_API_TOKEN` only, no
