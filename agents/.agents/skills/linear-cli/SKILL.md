@@ -55,7 +55,9 @@ make that the server does not warn about (checked 2026-12-21):
   saga check is `subIssues.page.totalCount > 0`.
 - Comments: `RetrieveEntities({entities: [{type: "Issue", id}],
   selectByType: {Issue: {comments: {select: {body: true, author: true}}}}})`;
-  replies come nested. A Slack-synced thread is the root comment whose
+  replies come nested. Give `comments` a `limit` (e.g. 50): without one the
+  items can come back empty even when the issue has comments (seen
+  2026-12-21). A Slack-synced thread is the root comment whose
   body starts "This comment thread is synced"; reply with
   `PostComment({target: {type: "Comment", id: <root id>}, body})`.
 - Writes take UUIDs only: `UpdateIssue`, `BulkUpdateIssue`, `PostComment`
