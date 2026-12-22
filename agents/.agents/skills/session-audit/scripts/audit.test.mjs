@@ -140,3 +140,51 @@ test("guard hits are counted by rule and outcome", () => {
 	assert.match(r.stdout, /- generated-file: 2 hits in 1 dirs; hint=2; hit again later in the same file: 1/);
 	assert.match(r.stdout, /- git-force-push: 1 hits in 1 dirs; declined=1; hit again later in the same file: 0/);
 });
+
+test("time: durations, lookup runs and sleep chains", () => {
+	const h = mkdtempSync(join(tmpdir(), "session-audit-time-"));
+	const dir = join(h, ".pi/agent/sessions/--time--");
+	mkdirSync(dir, { recursive: true });
+	const at = (min) => new Date(Date.parse("2026-10-10T16:00:00Z") + min * 60_000).toISOString();
+	let n = 0;
+	const turn = (min, calls, stopReason = "toolUse") => entry(`ta${n++}`, "message", { message: {
+		role: "assistant", model: "fixture", stopReason, durationMs: 2000,
+		content: calls.map(([name, command], i) => ({ type: "toolCall", id: `c${n}-${i}`, name, arguments: { command } })),
+		usage: { input: 10, cacheRead: 0, cacheWrite: 0, output: 1, cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, total: 1 } },
+	} }, at(min));
+	const result = (min, of, durationMs) => entry(`tr${n++}`, "message", { message: {
+		role: "toolResult", toolCallId: of.message.content[0].id, content: [{ type: "text", text: "ok" }], durationMs,
+	} }, at(min));
+	const rows = [user("tu1", "start", at(0))];
+	const step = (min, call, ms) => {
+		const a = turn(min, [call]);
+		rows.push(a, result(min, a, ms));
+	};
+	step(1, ["read"], 100);
+	step(2, ["bash", "cd repo && rg -n foo src"], 300);
+	step(3, ["bash", "git -C repo log --oneline | head"], 200);
+	step(4, ["bash", "git add -A && git commit -m x"], 400);
+	step(5, ["bash", "sleep 30; gh pr checks 1"], 30_000);
+	step(6, ["bash", "sleep 30; tail -3 run.log"], 30_000);
+	step(7, ["bash", "pnpm --filter app test"], 60_000);
+	rows.push(turn(8, [], "stop"), user("tu2", "thanks, next", at(10)), turn(11, [["read"], ["bash", "ls"]]));
+	writeFileSync(join(dir, "2026-10-10T16-00-time.jsonl"), rows.map((x) => JSON.stringify(x)).join("\n"));
+	const r = run([], h);
+	assert.equal(r.status, 0, r.stderr);
+	const t = JSON.parse(r.jsonText).time;
+	assert.equal(t.modelMs, 18_000);
+	assert.equal(t.toolMs, 121_000);
+	assert.deepEqual([t.replies, t.replyMs], [1, 120_000]);
+	assert.deepEqual([t.one, t.many, t.none], [7, 1, 1]);
+	assert.deepEqual([t.lookTurns, t.lookRuns, t.lookRunTurns], [3, 1, 3]);
+	assert.deepEqual([t.sleepCalls, t.sleepMs, t.sleepGh, t.sleepChains, t.sleepChainTurns], [2, 60_000, 1, 1, 2]);
+	assert.deepEqual(Object.fromEntries(Object.entries(t.bashCats).map(([k, v]) => [k, v.n])), { lookup: 1, git: 2, sleep: 2, tests: 1 });
+	assert.match(r.stdout, /One batch per run removes at most 2 turns \(22% of turns\)\./);
+	assert.match(r.stdout, /Sleep: 2 bash calls with `sleep`, 0\.0h .* 1 of them call `gh`/);
+});
+
+test("time: sessions without durations print a note", () => {
+	const r = run();
+	assert.equal(r.status, 0, r.stderr);
+	assert.match(r.stdout, /## Time\nNo durations recorded/);
+});

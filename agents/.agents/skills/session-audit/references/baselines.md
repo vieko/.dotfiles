@@ -344,3 +344,20 @@ old row so drift is visible.
 - Counsel 10 consults, $11.06 (3.4%), all revise.
 - Familiars 15 window, 0 `-P`, not steered 53%.
 - anvil 8 runs, 6 passed, 2 void (scope), $3.40.
+
+## Time baseline (2026-12-08 12:17 to 2026-12-22, 14 days), PHYREXIA
+
+First run of the Time section. $548 of the $674 is 12-18 to 12-21, and
+four worktrees ran check benchmarks (gtmeng-5708, 5731, 5732, 5739).
+
+- Model 20.4 h (10.7 s per turn, 6,838 turns), tools 19.0 h, typed
+  reply gaps under 1 h 17.1 h (385 replies, avg 2.7 min).
+- Attended (48 sessions): model 15.3 h, tools 13.5 h. Other (50):
+  model 5.1 h, tools 5.5 h.
+- Bash 18.0 h of tool time: sleep 4.0 h (229 calls), tests 3.0 h (369,
+  avg 29 s), typecheck 2.7 h (244, avg 40 s), git 1.8 h, lookup 1.7 h,
+  run 1.4 h, gh 1.2 h.
+- Turn shape: 5,576 turns with one tool call, 420 with more than one.
+  Lookup runs: 1,280 turns in 414 runs; at most 866 turns (13%) to
+  remove.
+- Sleep: 54 of 229 call `gh`; 28 chains, 82 turns.

@@ -162,6 +162,31 @@ const sigilUsage = new Map();
 // by entry id so a forked file does not count them twice. Pi writes kind
 // "cache_warm" itself (cache warming); it is reported on its own line.
 const extUsage = new Map();
+// Time (since 2026-12-22): pi records durationMs on assistant turns and tool
+// results. The section splits wall time into model, tools and typed reply
+// gaps, and counts the two turn shapes that add turns without adding work:
+// one lookup per turn, and sleep-polling. One-token menu replies are not
+// counted (closed 2026-11-09, see ../SKILL.md).
+const time = { modelMs: 0, timedTurns: 0, toolMs: 0, replyMs: 0, replies: 0, byTool: {}, bashCats: {}, one: 0, many: 0, none: 0, lookTurns: 0, lookRuns: 0, lookRunTurns: 0, sleepCalls: 0, sleepMs: 0, sleepGh: 0, sleepChains: 0, sleepChainTurns: 0 };
+// First match wins, so a chained command counts once and its whole duration
+// goes to that category.
+const BASH_CATS = [
+	["sleep", /\bsleep\b/],
+	["waiter", /-wait\.sh\b|\bremind-at\b/],
+	["typecheck", /check-types|\btsc\b|pi-typecheck/],
+	["tests", /\bvitest\b|\b(?:pnpm|npm|bun)\b[^|;&]*\btest\b|\bnode\b[^|;&]*--test\b/],
+	["lint", /\beslint\b|\bprettier\b|\b(?:pnpm|npm)\b[^|;&]*\b(?:lint|check-format|format)\b/],
+	["build/install", /\b(?:pnpm|npm)\b[^|;&]*\b(?:build|install|ci)\b|\bnext build\b|\bturbo\b/],
+	["gh", /\bgh\s/],
+	["git", /\bgit\s/],
+	["run", /\b(?:node|python3?|curl|vercel|anvil|rex|psql|agent-browser)\b/],
+	["lookup", /\b(?:rg|grep|find|ls|cat|sed\s+-n|wc|head|tail|jq|awk)\b/],
+];
+const bashCat = (cmd) => BASH_CATS.find(([, re]) => re.test(cmd))?.[0] ?? "other";
+const GIT_WRITE = /\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|add|commit|push|pull|merge|rebase|checkout|switch|worktree|stash|reset|restore|clone|apply|cherry-pick|tag)\b/;
+// A lookup call only reads: `read`, a bash command in the lookup category
+// with no heredoc, or git with no write subcommand.
+const isLookup = (call) => call.name === "read" || (call.name === "bash" && !call.cmd.includes("<<") && (call.cat === "lookup" || (call.cat === "git" && !GIT_WRITE.test(call.cmd))));
 // Learning signals: typed prompts that correct the agent, and typed prompts
 // that name a skill's quoted trigger phrase in a session that never loaded
 // that skill. Both feed the "Proposed changes" step in ../SKILL.md.
@@ -271,7 +296,7 @@ for (const dir of readdirSync(root)) {
 				}
 			})
 			.filter(Boolean);
-		const s = { dir: shortDir(dir), file: f.slice(0, 16), start: null, user: 0, turns: 0, toolCalls: 0, toolErrors: 0, pi: 0, tru: 0, ctxSum: 0, maxCtx: 0, models: new Set(), firstPrompt: "", inWindow: false, hardStops: 0, counsel: 0, counselCost: 0 };
+		const s = { dir: shortDir(dir), file: f.slice(0, 16), start: null, user: 0, turns: 0, toolCalls: 0, toolErrors: 0, pi: 0, tru: 0, ctxSum: 0, maxCtx: 0, models: new Set(), firstPrompt: "", inWindow: false, hardStops: 0, counsel: 0, counselCost: 0, modelMs: 0, toolMs: 0 };
 		if (promptsN) {
 			// Sample inherited fork context too. Detect reports from the full
 			// body before truncation so dispatch instructions stay excluded.
@@ -284,10 +309,28 @@ for (const dir of readdirSync(root)) {
 		const calls = new Map();
 		let prev = null;
 		let prevIdx = -1;
+		let lastAsst = null;
+		let lookRun = 0;
+		let sleepRun = 0;
+		const endLook = () => {
+			if (lookRun >= 2) {
+				time.lookRuns++;
+				time.lookRunTurns += lookRun;
+			}
+			lookRun = 0;
+		};
+		const endSleep = () => {
+			if (sleepRun >= 2) {
+				time.sleepChains++;
+				time.sleepChainTurns += sleepRun;
+			}
+			sleepRun = 0;
+		};
 		for (let i = 0; i < L.length; i++) {
 			const e = L[i];
 			if (e.id) {
 				if (seenIds.has(e.id)) {
+					if (e.type === "message" && e.message?.role === "assistant") lastAsst = e;
 					if (e.type === "message" && e.message?.role === "assistant" && e.message.usage?.cost) {
 						forkDupes++;
 						prev = e;
@@ -346,7 +389,17 @@ for (const dir of readdirSync(root)) {
 			if (m.role === "user") {
 				const txt = (m.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(" ").replace(/\s+/g, " ");
 				if (!s.firstPrompt) s.firstPrompt = txt.slice(0, 120);
+				endLook();
+				endSleep();
 				if (ts >= since && ts <= until) {
+					// Reply gap: from the end of a finished turn to a typed prompt.
+					if (lastAsst && lastAsst.message.stopReason !== "toolUse" && !/^\s*(?:Message from |<skill )/.test(txt)) {
+						const gap = ts - new Date(lastAsst.timestamp).getTime();
+						if (gap >= 0 && gap < 3_600_000) {
+							time.replyMs += gap;
+							time.replies++;
+						}
+					}
 					s.user++;
 					totals.user++;
 					if (!txt.startsWith("Message from process")) userMsgs.push(txt.slice(0, 60));
@@ -377,10 +430,28 @@ for (const dir of readdirSync(root)) {
 			}
 			if (m.role === "toolResult") {
 				if (ts < since || ts > until) continue;
+				const call = calls.get(m.toolCallId) ?? {};
+				const ms = m.durationMs ?? 0;
+				const toolName = call.name ?? m.toolName ?? "?";
+				s.toolMs += ms;
+				time.toolMs += ms;
+				time.byTool[toolName] ??= { n: 0, ms: 0 };
+				time.byTool[toolName].n++;
+				time.byTool[toolName].ms += ms;
+				if (toolName === "bash") {
+					const cat = call.cat ?? "other";
+					time.bashCats[cat] ??= { n: 0, ms: 0 };
+					time.bashCats[cat].n++;
+					time.bashCats[cat].ms += ms;
+					if (cat === "sleep") {
+						time.sleepCalls++;
+						time.sleepMs += ms;
+						if (/\bgh\s|pr-status/.test(call.cmd)) time.sleepGh++;
+					}
+				}
 				if (m.isError) {
 					s.toolErrors++;
 					totals.toolErrors++;
-					const call = calls.get(m.toolCallId) ?? {};
 					const full = (m.content ?? []).map((c) => c.text ?? "").join(" ");
 					const txt = full.slice(0, 300);
 					// bash appends its exit/timeout status after the output, so test the tail too.
@@ -398,7 +469,11 @@ for (const dir of readdirSync(root)) {
 				continue;
 			}
 			if (m.role !== "assistant") continue;
-			for (const c of m.content ?? []) if (c.type === "toolCall") calls.set(c.id, { name: c.name });
+			lastAsst = e;
+			for (const c of m.content ?? []) if (c.type === "toolCall") {
+				const cmd = c.name === "bash" ? String(c.arguments?.command ?? "") : "";
+				calls.set(c.id, { name: c.name, cmd, cat: c.name === "bash" ? bashCat(cmd) : null });
+			}
 			const u = m.usage;
 			if (!u?.cost) continue;
 			if (ts < since || ts > until) {
@@ -412,6 +487,22 @@ for (const dir of readdirSync(root)) {
 			s.models.add(model);
 			const tru = trueCostOf(m, u);
 			s.turns++;
+			if (m.durationMs) {
+				time.timedTurns++;
+				time.modelMs += m.durationMs;
+				s.modelMs += m.durationMs;
+			}
+			const turnCalls = (m.content ?? []).filter((c) => c.type === "toolCall");
+			if (turnCalls.length === 1) time.one++;
+			else if (turnCalls.length > 1) time.many++;
+			else time.none++;
+			const only = turnCalls.length === 1 ? calls.get(turnCalls[0].id) : null;
+			if (only && isLookup(only)) {
+				time.lookTurns++;
+				lookRun++;
+			} else endLook();
+			if (only?.cat === "sleep") sleepRun++;
+			else endSleep();
 			s.pi += u.cost.total;
 			s.tru += tru;
 			totals.turns++;
@@ -485,6 +576,8 @@ for (const dir of readdirSync(root)) {
 		// steer this familiar before its final report? Summoner messages arrive
 		// as pi-post custom messages from a "pi session"; golem pings come from a
 		// "process" and do not count.
+		endLook();
+		endSleep();
 		const firstUser = L.find((e) => e.type === "message" && e.message?.role === "user");
 		if (s.inWindow && firstUser && FAMILIAR_RE.test(textOf(firstUser.message.content))) {
 			const outs = [];
@@ -572,6 +665,25 @@ P(`Tool errors by category:`);
 for (const [k, v] of Object.entries(toolErrCats).sort((a, b) => b[1] - a[1])) P(`- ${v} ${k}`);
 P(`Edit tool health by model (malformed = empty edit or missing newText):`);
 for (const [m, v] of Object.entries(editByModel)) P(`- ${m}: ${v.malformed}/${v.edits}${v.edits ? ` (${((100 * v.malformed) / v.edits).toFixed(1)}%)` : ""}`);
+P();
+P(`## Time`);
+if (time.timedTurns) {
+	const hrs = (ms) => `${(ms / 3_600_000).toFixed(1)}h`;
+	const secs = (ms, n) => (n ? `${(ms / n / 1000).toFixed(1)}s` : "-");
+	const sumOf = (rows, k) => rows.reduce((a, x) => a + x[k], 0);
+	const attended = sessions.filter((x) => x.user > 2);
+	const rest = sessions.filter((x) => x.user <= 2);
+	P(`Model ${hrs(time.modelMs)} (avg ${secs(time.modelMs, time.timedTurns)} on ${time.timedTurns} timed turns), tools ${hrs(time.toolMs)}, typed reply gaps under 1h ${hrs(time.replyMs)} (${time.replies} replies, avg ${time.replies ? (time.replyMs / time.replies / 60_000).toFixed(1) : "-"} min).`);
+	P(`Attended sessions (more than 2 user turns, n=${attended.length}): model ${hrs(sumOf(attended, "modelMs"))}, tools ${hrs(sumOf(attended, "toolMs"))}. Other sessions (n=${rest.length}): model ${hrs(sumOf(rest, "modelMs"))}, tools ${hrs(sumOf(rest, "toolMs"))}.`);
+	P(`By tool: ${Object.entries(time.byTool).sort((a, b) => b[1].ms - a[1].ms).slice(0, 6).map(([k, v]) => `${k} ${hrs(v.ms)} (${v.n} calls, avg ${secs(v.ms, v.n)})`).join(", ")}.`);
+	P(`Bash by category (a command counts once, in the first category it matches; the time is the whole command, chained steps included):`);
+	P(`| category | calls | time | avg |`);
+	P(`|---|---|---|---|`);
+	for (const [k, v] of Object.entries(time.bashCats).sort((a, b) => b[1].ms - a[1].ms)) P(`| ${k} | ${v.n} | ${hrs(v.ms)} | ${secs(v.ms, v.n)} |`);
+	const saved = time.lookRunTurns - time.lookRuns;
+	P(`Turn shape: ${time.one} turns with one tool call, ${time.many} with more than one, ${time.none} with none. Lookup runs: ${time.lookTurns} turns have one read-only call; ${time.lookRunTurns} of them sit in ${time.lookRuns} runs of 2 or more. One batch per run removes at most ${saved} turns (${totals.turns ? ((100 * saved) / totals.turns).toFixed(0) : 0}% of turns).`);
+	P(`Sleep: ${time.sleepCalls} bash calls with \`sleep\`, ${hrs(time.sleepMs)} (the wait itself is in that time). ${time.sleepGh} of them call \`gh\` (a PR or CI poll; pr-wait covers it). Chains of 2 or more consecutive sleep turns: ${time.sleepChains}, ${time.sleepChainTurns} turns.`);
+} else P(`No durations recorded (pi writes \`durationMs\` on assistant turns and tool results; older session files have none).`);
 P();
 P(`## Hard stops (${hardStops.length})`);
 for (const h of hardStops) P(`- ${h.when} ${h.dir} ${h.model} ${h.stop} ${h.err}`);
@@ -757,6 +869,6 @@ P(`_Generated by session-audit/scripts/audit.mjs. Catalog: ${catalogPath ? "foun
 
 console.log(out.join("\n"));
 if (jsonOut) {
-	writeFileSync(jsonOut, JSON.stringify({ since, until, totals: { ...totals }, byDay: Object.fromEntries(Object.entries(byDay).map(([d, v]) => [d, { ...v, sessions: v.sessions.size }])), byModel: Object.fromEntries(Object.entries(byModel).map(([m, v]) => [m, { ...v, sessions: v.sessions.size }])), ctxBuckets, misses, ttl, tools, toolErrCats, editByModel, hardStops, counsel, nudges, guards, sigilRuns, corrections, skillTriggers, sessions }, null, 1));
+	writeFileSync(jsonOut, JSON.stringify({ since, until, totals: { ...totals }, byDay: Object.fromEntries(Object.entries(byDay).map(([d, v]) => [d, { ...v, sessions: v.sessions.size }])), byModel: Object.fromEntries(Object.entries(byModel).map(([m, v]) => [m, { ...v, sessions: v.sessions.size }])), ctxBuckets, misses, ttl, tools, toolErrCats, time, editByModel, hardStops, counsel, nudges, guards, sigilRuns, corrections, skillTriggers, sessions }, null, 1));
 	console.error(`json: ${jsonOut}`);
 }
