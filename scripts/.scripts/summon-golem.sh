@@ -483,7 +483,8 @@ ledger() {
     [[ $LEDGERED -eq 1 ]] && return 0
     LEDGERED=1
     local passed="?"
-    [[ -s "$RESULT" ]] && { passed="$(jq -r '.passed // "?"' "$RESULT" 2>/dev/null)" || passed="?"; }
+    # Not `.passed // "?"`: jq's // takes false as missing, so a red run was logged as passed=?.
+    [[ -s "$RESULT" ]] && { passed="$(jq -r '.passed | if . == null then "?" else tostring end' "$RESULT" 2>/dev/null)" || passed="?"; }
     echo "$(date +%Y-%m-%dT%H:%M:%S%z) kind=golem-result window=$WINDOW lane=$LANE exit=$1 passed=$passed" >> "$SUMMONS"
 }
 trap 'status_close "${ANVIL_STATUS:-interrupted}"; map_close "${ANVIL_STATUS:-interrupted}"; ledger "${ANVIL_STATUS:-interrupted}"; ping "${ANVIL_STATUS:-interrupted}"' EXIT
