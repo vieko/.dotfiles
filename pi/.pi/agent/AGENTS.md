@@ -61,6 +61,16 @@ batch of remote familiars for the Summoner and pass it digests.
 Every construct's diff passes one review pipeline.
 Use this vocabulary when coordinating multi-session work.
 
+"Session" alone means a **Pi session**: one conversation, a `pi` process
+plus its file in `~/.pi/agent/sessions/`. Closing it ends the process;
+the session goes offline, stays resumable, and queues pi-post messages.
+A **Rex session** is a group of Rex windows and panes that can hold many
+Pi sessions; closing one is the user's call. Familiars are Pi sessions in
+`fam-*` windows, golems are Anvil runs in `golem-*` windows, and waiters
+are detached processes. "Wrap up" is the `/wrap` checklist, not a close.
+The agent closes its own Pi session with `end_session` (the user has
+`/close`) and the constructs it started with `construct-term.sh close`.
+
 Source of truth is per machine -- check `hostname` and read the matching
 plane file before summoning:
 
