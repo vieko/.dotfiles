@@ -1,5 +1,12 @@
 /**
- * restart
+ * restart, close and end_session
+ *
+ * `/close` (for the user) and the `end_session` tool (for the agent, on the
+ * user's word) end this pi process with pi's own graceful shutdown, then
+ * close its Rex pane. The shutdown waits until the agent is idle, so the
+ * last reply is saved and session_shutdown handlers run; the session stays
+ * resumable. Killing the process or closing the pane mid-turn would cut
+ * both off. Outside Rex only the process ends.
  *
  * `/restart` ends this pi process and resumes the same session in a fresh
  * one, so a session picks up a `pi update` without the manual
@@ -28,7 +35,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 
 const CONSTRUCT_TERM = join(homedir(), ".scripts/construct-term.sh");
 // Set inline by summon-familiar.sh on the pi command, not in the pane's shell.
@@ -81,6 +89,39 @@ sleep 0.5
 printf '%s' "$PI_RESTART_CMD" | "$term" send "$pane"
 `;
 
+// Waits for `pid` to exit, then closes this pane. close-self reads the
+// inherited $REX_BLOCK.
+const CLOSE_WATCHER = `
+pid=$1 term=$2 n=$(( $3 * 10 ))
+while kill -0 "$pid" 2>/dev/null; do
+  n=$((n - 1)); [ "$n" -gt 0 ] || exit 1
+  sleep 0.1
+done
+sleep 0.5
+"$term" close-self
+`;
+// The agent may still write its last reply after end_session returns.
+const CLOSE_WAIT_S = 600;
+
+/**
+ * Ends this pi process once the agent is idle and, in Rex, closes its pane
+ * after the exit. Returns what will happen, for the user or the agent.
+ */
+function endSession(ctx: ExtensionContext): string {
+	const inRex = Boolean(paneId()) && existsSync(CONSTRUCT_TERM);
+	if (inRex) {
+		const child = spawn("sh", ["-c", CLOSE_WATCHER, "close", String(process.pid), CONSTRUCT_TERM, String(CLOSE_WAIT_S)], {
+			detached: true,
+			stdio: "ignore",
+		});
+		child.unref();
+	}
+	ctx.shutdown();
+	return inRex
+		? "pi ends when this turn is done, then its Rex pane closes. The session stays resumable."
+		: "pi ends when this turn is done. Not in a Rex terminal, so the pane stays open. The session stays resumable.";
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("restart", {
 		description: "End this pi process and resume this session in a new one (picks up a pi update)",
@@ -109,6 +150,30 @@ export default function (pi: ExtensionAPI) {
 			child.unref();
 			ctx.ui.notify("restart: resuming this session in a new pi process", "info");
 			ctx.shutdown();
+		},
+	});
+
+	pi.registerCommand("close", {
+		description: "End this pi process and close its Rex pane (the session stays resumable)",
+		handler: async (_args: string, ctx: ExtensionCommandContext) => {
+			ctx.ui.notify(`close: ${endSession(ctx)}`, "info");
+		},
+	});
+
+	pi.registerTool({
+		name: "end_session",
+		label: "End session",
+		description:
+			"End this pi session: pi shuts down gracefully once this turn is done, then its Rex pane closes. " +
+			"The session file stays and can be resumed. Call it only when the user asked to close this session, " +
+			"and only as the last tool call of the turn, after the /wrap cleanup.",
+		promptSnippet: "End this pi session and close its Rex pane, on the user's word",
+		promptGuidelines: [
+			"Use end_session only when the user asked to close or end this session, as the last tool call of the turn. Never kill the pi process or close its pane through bash instead.",
+		],
+		parameters: Type.Object({}),
+		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			return { content: [{ type: "text", text: endSession(ctx) }], details: {} };
 		},
 	});
 }

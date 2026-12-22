@@ -65,3 +65,7 @@ b) finish <the loose end>,
 c) write the carry-forward to `~/scratch/<issue|topic>-handoff.md` so a
    fresh session starts with "read ~/scratch/<file> and continue",
 d) hand the carry-forward to a familiar.
+
+When I pick (a), run the cleanup, then call `end_session` as the last tool
+call of that turn: pi shuts down once the reply is written, then its Rex
+pane closes. Never kill the pi process or close the pane through bash.
