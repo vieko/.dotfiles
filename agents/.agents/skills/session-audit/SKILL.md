@@ -180,7 +180,9 @@ converges on pi-reported $ and the repricing note can be dropped.
      or a bash lookup, or git with no write subcommand). "At most N
      turns" is an upper bound: a lookup that depends on the one before
      cannot batch. Each turn removed saves one model round and one
-     full-context cache read. Baseline 13% of turns.
+     full-context cache read. Baseline 13% of turns. The by-model line
+     separates a model change from the `lookup-batch` reminder (open
+     experiment below).
    - **Sleep**: the time includes the wait, so it is not waste by
      itself. The `gh` count is the part a waiter already covers
      (`pr-wait.sh --detach --notify`); those are a rule not followed.
@@ -231,6 +233,20 @@ the review lands"). Do not tune the rubric's examples on the window you
 measure.
 
 ## Open experiments (settle before proposing new ones)
+
+- **Lookup batching** (started 2026-12-22): the `lookup-batch`
+  extension gives the model one hidden reminder when a second
+  consecutive turn makes one read-only lookup (at most 3 per session, 25
+  turns apart; each is a `nudge` entry with key `batch`). Baseline, 14
+  days to 12-22: at most 13% of turns to remove; opus-5.5 and fable-5.2
+  both 27% single lookups and 6-7% turns with more than one call. One
+  opus-5.6 session (52 turns) had 4% and 50% with no reminder, so read
+  the by-model line: a move of the bindings to 5.6 can lower the rate by
+  itself. Runs of 2 are 233 of the 418 runs, so a reminder at the second
+  turn reaches little directly; the test is whether the rate falls later
+  in the same session. Keep it if "at most N% to remove" for opus-5.5 or
+  fable-5.2 falls under 9% in two windows; remove the extension if it
+  does not move.
 
 - **Terra familiars**: closed 2026-11-15 (week 46). 8 tasks, $0.007/turn,
   all landed through review, but 2/92 malformed edits (`newText` key lost)

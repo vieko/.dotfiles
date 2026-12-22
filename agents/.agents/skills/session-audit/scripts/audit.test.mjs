@@ -177,6 +177,7 @@ test("time: durations, lookup runs and sleep chains", () => {
 	assert.deepEqual([t.replies, t.replyMs], [1, 120_000]);
 	assert.deepEqual([t.one, t.many, t.none], [7, 1, 1]);
 	assert.deepEqual([t.lookTurns, t.lookRuns, t.lookRunTurns], [3, 1, 3]);
+	assert.deepEqual(t.byModel, { fixture: { turns: 9, many: 1, look: 3, runs: 1, runTurns: 3 } });
 	assert.deepEqual([t.sleepCalls, t.sleepMs, t.sleepGh, t.sleepChains, t.sleepChainTurns], [2, 60_000, 1, 1, 2]);
 	assert.deepEqual(Object.fromEntries(Object.entries(t.bashCats).map(([k, v]) => [k, v.n])), { lookup: 1, git: 2, sleep: 2, tests: 1 });
 	assert.match(r.stdout, /One batch per run removes at most 2 turns \(22% of turns\)\./);
