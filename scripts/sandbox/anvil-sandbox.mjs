@@ -469,9 +469,11 @@ export async function runController(requestPath, effects) {
         await Promise.all(pendingLogs);
         let runResult = {}; try { runResult = JSON.parse(await fs.readFile(path.join(state.artifactDir, 'anvil-result.json'), 'utf8')); } catch {}
         // The controller's own reason first: it says why there is no verdict; anvil's is for its own void.
+        // baseline, contract, scope and gate say how strong a green is; the completion ping prints them.
+        // Not anvil's `commit`: the work comes back as a patch, so the sandbox SHA does not exist locally.
         const noVerdict = state.verdict !== 'green' && state.verdict !== 'red';
         state.voidReason = (noVerdict ? controllerVoidReason : null) ?? runResult.voidReason ?? (noVerdict ? 'result inconclusive' : null);
-        await fs.writeFile(path.join(state.artifactDir, 'handoff-result.json'), JSON.stringify({ exitCode, passed: state.verdict === 'green' ? true : state.verdict === 'red' ? false : null, verdict: state.verdict, attempts: runResult.attempts ?? null, cost: runResult.cost ?? runResult.usage?.cost ?? null, timeoutMs: req.timeoutMs, provenance: { repoUrl: req.repoUrl, forkSha: req.forkSha, snapshotId: state.snapshotId ?? req.snapshotId, dispatchId: req.dispatchId, summonerAddress: req.summonerAddress ?? clock.env?.ANVIL_SUMMONER_ADDRESS ?? null }, ...state }, null, 2));
+        await fs.writeFile(path.join(state.artifactDir, 'handoff-result.json'), JSON.stringify({ exitCode, passed: state.verdict === 'green' ? true : state.verdict === 'red' ? false : null, verdict: state.verdict, attempts: runResult.attempts ?? null, cost: runResult.cost ?? runResult.usage?.cost ?? null, baseline: runResult.baseline ?? null, contract: runResult.contract ?? null, scope: runResult.scope ?? null, gate: runResult.gate ?? null, timeoutMs: req.timeoutMs, provenance: { repoUrl: req.repoUrl, forkSha: req.forkSha, snapshotId: state.snapshotId ?? req.snapshotId, dispatchId: req.dispatchId, summonerAddress: req.summonerAddress ?? clock.env?.ANVIL_SUMMONER_ADDRESS ?? null }, ...state }, null, 2));
       } catch (e) { say(`handoff result write failed: ${e.message}`); }
     }
   }
