@@ -168,6 +168,17 @@ for(const [name,opts,code] of [['green',{},0],['red',{verdict:'red'},1],['void',
 // dotfiles#73: anvil runs detached and is polled; no HTTP call lasts for the whole run.
 const handoffOf=async r=>JSON.parse(await fsNative.readFile(path.join(r.artifactDir,'handoff-result.json'),'utf8'));
 const fetchFailed=()=>Object.assign(new TypeError('fetch failed'),{cause:Object.assign(new Error('Headers Timeout Error'),{code:'UND_ERR_HEADERS_TIMEOUT'})});
+test('the handoff passes on how strong the gate was, and not the sandbox commit',async()=>{
+ const gate={commands:['npm test'],source:'explicit',timeoutMs:120000};
+ const f=await fixture({resultText:JSON.stringify({passed:true,attempts:1,branch:'remote-branch',baseline:'green',contract:false,scope:true,gate,commit:'c'.repeat(40)})});
+ const h=await handoffOf(await f.run());
+ assert.equal(h.baseline,'green');assert.equal(h.contract,false);assert.equal(h.scope,true);assert.deepEqual(h.gate,gate);
+ // The work comes back as a patch, so the commit anvil made in the sandbox does not exist locally.
+ assert.equal('commit' in h,false);
+ // A result from an anvil that reports none of these stays unknown, not false.
+ const old=await handoffOf(await (await fixture()).run());
+ assert.equal(old.baseline,null);assert.equal(old.contract,null);assert.equal(old.scope,null);assert.equal(old.gate,null);
+});
 test('anvil starts detached with the run budget as timeoutMs and its output redirected to files',async()=>{
  const f=await fixture();const r=await f.run();assert.equal(r.exitCode,0);
  const start=f.calls.find(isAnvil)[1];

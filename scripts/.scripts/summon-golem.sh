@@ -352,7 +352,13 @@ ping() {
     local status="\$1"
     local verdict="no JSON result (crashed or killed before anvil finished)"
     if [[ -s "\$RESULT" ]]; then
-        verdict="\$(jq -r '"passed=\(.passed) attempts=\(.attempts) branch=\(.branch // "?") gate[\(.gate.source // "?")]=\((.gate.commands // []) | join("; "))" + (if .errors then "\nerrors: \(.errors)" else "" end)' "\$RESULT" 2>/dev/null)" \\
+        # The provenance fields say how strong a green is: the commit the gate
+        # passed, whether the gate was red before the work, and which guards
+        # held. A green on an already-green gate with no contract shows only
+        # that nothing broke, so the ping says so. "?" is unknown: an older
+        # anvil, or the sandbox lane, whose handoff has no commit because the
+        # work comes back as a patch.
+        verdict="\$(jq -r '"passed=\(.passed) attempts=\(.attempts) branch=\(.branch // "?") commit=\(if .commit then .commit[0:12] elif .passed == true then "?" else "none" end) baseline=\(.baseline // "?") contract=\(.contract | if . == null then "?" else tostring end) scope=\(.scope | if . == null then "?" else tostring end) gate[\(.gate.source // "?")]=\((.gate.commands // []) | join("; "))" + (if .passed == true and .baseline == "green" and .contract != true then "\nweak green: the gate already passed before the work and no contract was set, so the pass shows only that nothing broke, unless the work added checks" else "" end) + (if .errors then "\nerrors: \(.errors)" else "" end)' "\$RESULT" 2>/dev/null)" \\
             || verdict="result JSON present but unparseable: \$RESULT"
     fi
 EOF
