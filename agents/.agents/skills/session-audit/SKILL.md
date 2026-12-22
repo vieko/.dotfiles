@@ -167,6 +167,28 @@ converges on pi-reported $ and the repricing note can be dropped.
    propose it as a CI step or a house rule (dotfiles `AGENTS.md`, "Rules
    as checks"), not as more AGENTS.md text. Claude Code hits are not
    logged.
+15. **Time** (since 2026-12-22). Pi records `durationMs` on assistant
+   turns and tool results. The section splits wall time into model,
+   tools and typed reply gaps under 1 h, by attended (more than 2 user
+   turns) and other sessions. Tool time in the other sessions costs
+   nobody's attention; read the attended numbers first.
+   - **Bash by category**: a command counts once, in the first category
+     it matches, with its whole duration, so `git add && git commit`
+     includes the hooks. A week of benchmark work inflates `tests` and
+     `typecheck`; read the top sessions before you call it check cost.
+   - **Lookup runs**: consecutive turns with one read-only call (`read`,
+     or a bash lookup, or git with no write subcommand). "At most N
+     turns" is an upper bound: a lookup that depends on the one before
+     cannot batch. Each turn removed saves one model round and one
+     full-context cache read. Baseline 13% of turns.
+   - **Sleep**: the time includes the wait, so it is not waste by
+     itself. The `gh` count is the part a waiter already covers
+     (`pr-wait.sh --detach --notify`); those are a rule not followed.
+     Chains are repeated polling turns. Sleeps on a local background
+     run have no waiter yet.
+   The one-token menu rate is not in this section (closed 2026-11-09).
+   Change one lever at a time and compare the next window against the
+   baseline in `references/baselines.md`.
 
 ## Optional Luna Decisions labels (after step 8)
 
