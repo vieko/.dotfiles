@@ -274,6 +274,9 @@ log(`driver ${process.pid} up: default model ${main.spec}, ${DEFAULT_VCPUS} vCPU
 // ---- per-familiar watch: log, status, fallback report ----
 const ACTIVE = ACTIVE_STATUSES;
 const watching = new Set();
+// Watches whose turn is settled but whose entries stream is still closing: a message delivered then starts
+// a turn this watch will not read, so watch() marks it (true) and the watch starts the next one when closed.
+const closing = new Map();
 
 function heartbeat(rec, live = true) {
   if (!rec?.address || !rec.sessionId) return;
@@ -350,12 +353,8 @@ async function runFailed(name, message) {
 }
 
 async function watch(name) {
-  if (watching.has(name)) return;
+  if (watching.has(name)) { if (closing.has(name)) closing.set(name, true); return; }
   watching.add(name);
-  // Given up as soon as the turn is settled, not when the entries stream has closed: a message delivered
-  // in between starts the next turn, and its watch() must not find this one still in place.
-  let held = true;
-  const release = () => { if (held) { held = false; watching.delete(name); } };
   let again = false;
   try {
     const rec = store.get(name);
@@ -397,7 +396,7 @@ async function watch(name) {
         const last = text || rec.lastText;
         // Drill: treat the first idle as empty, the stall the nudge answers (PHYREXIA.md).
         const empty = !text.trim() || (process.env.REMOTE_FAMILIAR_DRILL_EMPTY_IDLE === '1' && !store.get(name)?.nudged);
-        again = !(await serial(name, () => finish(name, last, idleAt, empty).finally(release)));
+        again = !(await serial(name, () => finish(name, last, idleAt, empty).finally(() => closing.set(name, false))));
         break;
       }
       if (e.type === 'text' && text.length > 8000) { store.update(name, { lastText: text.slice(-4000) }); }
@@ -407,7 +406,9 @@ async function watch(name) {
     store.update(name, { status: 'failed', error: String(e?.message ?? e) });
     heartbeat(store.get(name), false);
   } finally {
-    release();
+    watching.delete(name);
+    again ||= closing.get(name) === true;
+    closing.delete(name);
   }
   if (again) watch(name);
 }

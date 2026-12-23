@@ -10,7 +10,8 @@ const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', env: 
 
 /** An upstream repo and a clone of it, as the familiar leaves it in the VM. */
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'rf-pub-'));
+  // Not rf-*: vm() below rewrites /tmp/rf in the scripts, and on Linux tmpdir() is /tmp.
+  const root = mkdtempSync(join(tmpdir(), 'pub-test-'));
   const up = join(root, 'up');
   execFileSync('mkdir', ['-p', up]);
   git(up, 'init', '-q', '-b', 'main');
