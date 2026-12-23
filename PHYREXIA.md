@@ -183,8 +183,10 @@ work with no gate gets the strongest model, since nothing checks it but
 review. Defaults per construct; override when the work needs it, and say
 why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
 
-- **Summoner**: `claude-opus-5.5`. Use fable through counsel for hard
-  architecture or review reads.
+- **Summoner**: `claude-opus-5.6`, the Pi default since 2026-12-22 (same
+  price as 5.5; the default feeds the edit watch that ends 2026-12-28).
+  Familiar and golem bindings stay as they are until that watch ends.
+  Use fable through counsel for hard architecture or review reads.
 - **Familiar**: `claude-fable-5.2:high` (the default since 2026-11-27).
   A familiar gets a brief, not a gate, so judgment decides its quality.
   The bake-off did not settle this: the two blind readers split by model
