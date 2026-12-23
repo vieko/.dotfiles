@@ -6,7 +6,7 @@
 #
 #   always       destructive-guard, tab-title, lookup-batch, session-audit, golem-lane,
 #                construct-term, summon-golem, summon-familiar, pr-merge,
-#                slack-pr-mark and remind-at unit tests
+#                slack-pr-mark, familiar-remote and remind-at unit tests
 #                (remind-at: macOS only, skipped elsewhere);
 #                verbs.json in sync with the Claude settings.base.json;
 #                every sh and bash script passes shellcheck -S warning
@@ -77,6 +77,7 @@ step "summon-golem tests" node --test scripts/.scripts/tests/summon-golem.test.m
 step "summon-familiar tests" node --test scripts/.scripts/tests/summon-familiar.test.mjs
 step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
 step "slack-pr-mark tests" node --test scripts/.scripts/tests/slack-pr-mark.test.mjs
+step "familiar-remote tests" node --test scripts/familiar-remote/test/*.test.mjs
 step "remind-at tests" node --test scripts/.scripts/tests/remind-at.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
 if [[ -n "${CI:-}" ]] || command -v shellcheck >/dev/null; then

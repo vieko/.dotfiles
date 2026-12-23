@@ -125,7 +125,9 @@ time: `-S <stream>` on `summon-familiar.sh -W` and `summon-golem.sh`.
   toolchain, for native builds (vercel/gtm installs and type-checks).
   `remote-familiar image build` makes it again after a durable-harness
   upgrade; until then the driver uses the plain base (`image status`).
-  Code: `scripts/familiar-remote/`.
+  Code: `scripts/familiar-remote/`. After a change to `driver.mjs`, also
+  run `node scripts/familiar-remote/test/driver-mutants.mjs` (about 4
+  minutes): it checks that the driver tests still catch its old bugs.
 - **Warden** (since 2026-12-01, #57): a cheap-model Pi session that
   watches one Summoner's remote familiars for it. The familiars report to
   the Warden; the Warden checks each report against the PR and its checks
