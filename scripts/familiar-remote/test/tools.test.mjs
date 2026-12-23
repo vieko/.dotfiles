@@ -268,8 +268,10 @@ test('rerequestPublish asks again for an expired publish with the same hash; the
     await settlingOf('fam');
     const reqs = approvalsLib.list({ dir: join(t.dir, 'approvals'), all: true });
     assert.equal(reqs.length, 2);
-    assert.equal(reqs[0].hash, lp.hash);
-    assert.match(reqs[0].reason, /asked again by the summoner after request \w+ expired$/);
+    // Both can have the same creation time, so their order in the list is not fixed.
+    const again = reqs.find((r) => r.id !== lp.approval);
+    assert.equal(again.hash, lp.hash);
+    assert.match(again.reason, /asked again by the summoner after request \w+ expired$/);
     assert.equal(t.published.length, 1);
     assert.equal(t.records.fam.lastPublish.status, 'published');
     assert.equal(t.notes.length, notesBefore, 'the familiar is not woken');

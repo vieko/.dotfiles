@@ -352,6 +352,10 @@ async function runFailed(name, message) {
 async function watch(name) {
   if (watching.has(name)) return;
   watching.add(name);
+  // Given up as soon as the turn is settled, not when the entries stream has closed: a message delivered
+  // in between starts the next turn, and its watch() must not find this one still in place.
+  let held = true;
+  const release = () => { if (held) { held = false; watching.delete(name); } };
   let again = false;
   try {
     const rec = store.get(name);
@@ -393,7 +397,7 @@ async function watch(name) {
         const last = text || rec.lastText;
         // Drill: treat the first idle as empty, the stall the nudge answers (PHYREXIA.md).
         const empty = !text.trim() || (process.env.REMOTE_FAMILIAR_DRILL_EMPTY_IDLE === '1' && !store.get(name)?.nudged);
-        again = !(await serial(name, () => finish(name, last, idleAt, empty)));
+        again = !(await serial(name, () => finish(name, last, idleAt, empty).finally(release)));
         break;
       }
       if (e.type === 'text' && text.length > 8000) { store.update(name, { lastText: text.slice(-4000) }); }
@@ -403,7 +407,7 @@ async function watch(name) {
     store.update(name, { status: 'failed', error: String(e?.message ?? e) });
     heartbeat(store.get(name), false);
   } finally {
-    watching.delete(name);
+    release();
   }
   if (again) watch(name);
 }
