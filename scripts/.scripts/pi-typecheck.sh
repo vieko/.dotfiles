@@ -12,7 +12,7 @@
 # leaves out (sigil's integrations/pi) are checked too. Temp configs live in
 # a mktemp dir; no repo file is written.
 #
-# Targets: ~/.dotfiles/pi/.pi/agent/extensions/*.ts, then each repo in
+# Targets: ~/.dotfiles/pi/.pi/agent/extensions/{*.ts,*/index.ts}, then each repo in
 # PI_TYPECHECK_REPOS (space-separated; default: the ~/dev checkouts of
 # pi-prose pi-post pi-counsel pi-redact sigil anvil that exist).
 #
@@ -79,15 +79,16 @@ echo "pi ${version} types: ${nm}"
 echo "tsc: ${tsc} ($("$tsc" -v))"
 echo
 
-# Dotfiles extensions: no tsconfig of their own.
+# Dotfiles extensions: no tsconfig of their own. allowJs gives the .mjs
+# modules destructive-guard imports their inferred types.
 jq -n --arg nm "$nm" --argjson paths "$piPaths" --args '{
   compilerOptions: {
     target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext",
-    strict: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true,
+    strict: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, allowJs: true,
     typeRoots: ["\($nm)/@types"], types: ["node"], paths: $paths
   },
   files: $ARGS.positional
-}' "$agentDir"/extensions/*.ts >"$work/dotfiles.json"
+}' "$agentDir"/extensions/*.ts "$agentDir"/extensions/*/index.ts >"$work/dotfiles.json"
 run "dotfiles extensions" "$work/dotfiles.json"
 
 for repo in ${repos[@]+"${repos[@]}"}; do
@@ -134,7 +135,12 @@ done
 catalog() { jq -r '[.. | objects | .id? // empty] | unique[]' \
   "$1/@earendil-works/pi-ai/dist/providers/data/vercel-ai-gateway.json" 2>/dev/null; }
 catalog "$nm" >"$work/new.txt"
-prev="$(ls -t "$releases" | grep -vx "$version" | head -1)"
+prev=""
+for d in "$releases"/*/; do
+  v="$(basename "$d")"
+  [[ "$v" == "$version" ]] && continue
+  [[ -z "$prev" || "$d" -nt "$releases/$prev" ]] && prev="$v"
+done
 echo
 if [[ -n "$prev" ]] && catalog "$releases/$prev/node_modules" >"$work/old.txt" && [[ -s "$work/old.txt" ]]; then
   echo "Gateway catalog ${prev} -> ${version}:"

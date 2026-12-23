@@ -8,7 +8,9 @@
 #                construct-term, summon-golem, summon-familiar, pr-merge,
 #                slack-pr-mark and remind-at unit tests
 #                (remind-at: macOS only, skipped elsewhere);
-#                verbs.json in sync with the Claude settings.base.json
+#                verbs.json in sync with the Claude settings.base.json;
+#                every sh and bash script passes shellcheck -S warning
+#                (skipped when shellcheck is not installed, but not in CI)
 #   --typecheck  also pi-typecheck.sh on this checkout's extensions only
 #                (no ~/dev repos), against PI_VERSION or `pi --version`
 #
@@ -25,6 +27,7 @@ fail=0
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 labels=()
+skipped=()
 
 step() {
   local n=${#labels[@]}
@@ -41,9 +44,27 @@ report() {
     else
       fail=1
       echo "FAIL  ${labels[$n]}"
-      tail -25 "$work/$n.out" | sed 's/^/      /'
+      tail -60 "$work/$n.out" | sed 's/^/      /'
     fi
   done
+}
+
+# Tracked files with an sh or bash first line, plus the sourced lib/*.sh files.
+# bash/ (interactive startup files) and *.retired are left out.
+shellScripts() {
+  local f first
+  while IFS= read -r f; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    first=""
+    IFS= read -r first <"$f" 2>/dev/null
+    [[ "$first" =~ ^#!.*[/\ ](ba)?sh([[:space:]]|$) || "$f" == */lib/*.sh ]] && printf '%s\0' "$f"
+  done < <(git ls-files -- ':!bash/' ':!*.retired')
+}
+
+runShellcheck() {
+  shellScripts >"$work/scripts"
+  [[ -s "$work/scripts" ]] || { echo "no shell scripts found"; return 1; }
+  xargs -0 shellcheck -S warning -f gcc <"$work/scripts"
 }
 
 step "destructive-guard tests" node --test pi/.pi/agent/extensions/destructive-guard/*.test.mjs
@@ -58,11 +79,16 @@ step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
 step "slack-pr-mark tests" node --test scripts/.scripts/tests/slack-pr-mark.test.mjs
 step "remind-at tests" node --test scripts/.scripts/tests/remind-at.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
+if [[ -n "${CI:-}" ]] || command -v shellcheck >/dev/null; then
+  step "shellcheck" runShellcheck
+else
+  skipped+=("skip  shellcheck (not installed)")
+fi
 
 if [[ "${1:-}" == "--typecheck" ]]; then
   version="${PI_VERSION:-$(pi --version 2>/dev/null)}"
   if [[ -z "$version" ]]; then
-    skipped="skip  pi typecheck (no pi and no PI_VERSION)"
+    skipped+=("skip  pi typecheck (no pi and no PI_VERSION)")
   else
     # A blank repo list skips the ~/dev checkouts: they are not this push.
     step "pi typecheck ($version)" env PI_TYPECHECK_REPOS=" " scripts/.scripts/pi-typecheck.sh "$version"
@@ -70,5 +96,5 @@ if [[ "${1:-}" == "--typecheck" ]]; then
 fi
 
 report
-[[ -z "${skipped:-}" ]] || echo "$skipped"
+for s in ${skipped[@]+"${skipped[@]}"}; do echo "$s"; done
 exit "$fail"

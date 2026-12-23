@@ -1,0 +1,4 @@
+# Read by editors and by the shellcheck step in .githooks/checks.sh.
+# SC1007: `CDPATH= cd` is deliberate; it runs cd with CDPATH empty.
+# SC1090: sourced paths that are only known at run time.
+disable=SC1007,SC1090

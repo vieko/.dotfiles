@@ -23,12 +23,12 @@ case "${PERCENTAGE}" in
 esac
 
 # Override icon if charging
-if [[ "$CHARGING" != "" ]]; then
+if [ "$CHARGING" != "" ]; then
   ICON="󰂄"  # nf-md-battery_charging
 fi
 
 # Set colors based on state
-if [[ "$CHARGING" != "" ]]; then
+if [ "$CHARGING" != "" ]; then
   # Charging (any level)
   ICON_COLOR="$BASE0E"
 elif [ "$PERCENTAGE" -le 15 ]; then

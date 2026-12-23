@@ -51,7 +51,7 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
   and listed on each run; promote them into a tracked file, or drop them
   with `--reset`.
 - **Rules as checks.** `.githooks/checks.sh` runs the unit tests, the
-  verbs sync check, and the extension typecheck. CI
+  verbs sync check, shellcheck, and the extension typecheck. CI
   (`.github/workflows/checks.yml`) and the `pre-push` hook both run it;
   install the hook once per clone with
   `ln -sfn ../../.githooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"`.
