@@ -67,7 +67,12 @@ switch (name) {
 	case "golem-request.mjs": console.log(process.env.FAKE_PLAN); break;
 	case "anvil-sandbox.mjs": console.log(process.env.FAKE_RESULT); break;
 	case "curl": process.exitCode = Number(process.env.FAKE_CURL_EXIT || 0); break;
-	case "pi-post": break;
+	case "pi-post": {
+		// Fail the first FAKE_POST_FAILS sends.
+		const sends = fs.readFileSync(path.join(process.env.FAKE_RECORDS, name), "utf8").trimEnd().split("\\n").length;
+		if (sends <= Number(process.env.FAKE_POST_FAILS || 0)) process.exitCode = 1;
+		break;
+	}
 	default: throw new Error("unexpected fake: " + name);
 }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

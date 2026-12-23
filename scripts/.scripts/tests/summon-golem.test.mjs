@@ -69,7 +69,7 @@ for (const { label, result, status, verdict, passed, weak = false, stop = false 
 		assert.equal(body.includes("\nweak green:"), weak, body);
 		outcome(f, status, passed);
 		assert.deepEqual(f.terminal().filter(({ args }) => args[0] === "close-self").map(({ args }) => args),
-			status === 0 ? [["close-self"]] : []);
+			result ? [["close-self"]] : []);
 	});
 }
 
@@ -88,6 +88,22 @@ test("requires an address unless -R; an opted-out runner still logs its result",
 	assert.ok(!f.terminal().some(({ args }) => args[0] === "close-self"));
 	outcome(f, 0, "true");
 });
+
+for (const { label, flags = [], env = {}, passed, closes } of [
+	{ label: "-k keeps a red window", flags: ["-k"], passed: false, closes: false },
+	{ label: "-R keeps a red window", flags: ["-R"], passed: false, closes: false },
+	{ label: "-R closes a green window", flags: ["-R"], passed: true, closes: true },
+	{ label: "an undelivered ping keeps a green window", env: { FAKE_POST_FAILS: "2" }, passed: true, closes: false },
+	{ label: "a delivered fallback ping closes a red window", env: { FAKE_POST_FAILS: "1" }, passed: false, closes: true },
+]) {
+	test(`window: ${label}`, (t) => {
+		const f = fixture(t);
+		expectCode(dispatch(f, ["--local", ...flags]), 0);
+		const r = runRunner(f, { FAKE_RESULT: JSON.stringify({ ...GREEN, passed }), FAKE_ANVIL_EXIT: passed ? "0" : "1", ...env });
+		assert.equal(f.terminal().some(({ args }) => args[0] === "close-self"), closes, r.out + r.err);
+		assert.equal(r.out.includes("Pane stays open"), !closes, r.out);
+	});
+}
 
 test("falls back to the session ID and bakes it into the runner", (t) => {
 	const f = fixture(t);

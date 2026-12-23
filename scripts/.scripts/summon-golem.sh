@@ -74,10 +74,11 @@
 #              when missing, instead of the summoner's session. One
 #              session per work stream, e.g. the epic or issue; Rex shows the
 #              session name under each tab. Lowercase words joined by hyphens.
-#   -k         keep the window open after a green exit. Default: a green
-#              golem closes its window 10s after the ping (the log + result
-#              JSON on disk are the forensic artifacts; the pane adds
-#              nothing). Red or crashed golems always keep the window.
+#   -k         keep the window open. Default: a golem that wrote a result
+#              and delivered its ping closes its window after 10s, green or
+#              red (the log + result JSON on disk are the forensic artifacts;
+#              the pane adds nothing). A crash, a missing result or an
+#              undelivered ping keeps the window. With -R only green closes.
 #
 #   <name>     construct name; window becomes golem-<name> (convention:
 #              the issue number, e.g. 2055)
@@ -87,9 +88,9 @@
 #
 # Requires a Rex terminal (construct-term.sh has the Rex commands). The
 # window opens with a login shell (env hydration), then runs a generated
-# runner script; the pane stays open after a red exit for inspection and
-# closes itself after a green one (-k to keep it). The summoner closes a
-# window that stays: construct-term.sh close golem-<name>.
+# runner script; the pane closes itself once the result is on disk and the
+# ping is delivered (-k to keep it). The summoner closes a window that
+# stays: construct-term.sh close golem-<name>.
 
 set -euo pipefail
 
@@ -308,6 +309,7 @@ WINDOW=$(printf '%q' "$window")
 LANE=$(printf '%q' "$lane")
 SUMMONS=$(printf '%q' "$LOG_DIR/summons.log")
 PINGED=0
+REPORTED=0   # 1 once the summoner has the outcome; the window may then close
 EOF
     if [[ $sandbox_enabled -eq 1 ]]; then
         cat <<EOF
@@ -408,17 +410,21 @@ EOF
     # with an argv-content rule, so a single attempt with a short fallback
     # is the right shape.
     if printf '%s' "\$body" | $pipost_cmd send --to $(printf '%q' "$report_to") --from $(printf '%q' "golem:$name"); then
+        REPORTED=1
         return 0
     fi
     local rc=\$?
     echo "warn: completion ping failed (exit \$rc); sending a short fallback" >&2
-    printf 'golem $name (anvil) finished: exit %s. Full verdict in %s (ping body was rejected; see summon-golem.sh).' "\$status" "\$RESULT" \\
-        | $pipost_cmd send --to $(printf '%q' "$report_to") --from $(printf '%q' "golem:$name") \\
-        || echo "warn: fallback ping to $report_to also failed -- report manually" >&2
+    if printf 'golem $name (anvil) finished: exit %s. Full verdict in %s (ping body was rejected; see summon-golem.sh).' "\$status" "\$RESULT" \\
+        | $pipost_cmd send --to $(printf '%q' "$report_to") --from $(printf '%q' "golem:$name"); then
+        REPORTED=1
+    else
+        echo "warn: fallback ping to $report_to also failed -- report manually" >&2
+    fi
 }
 EOF
     else
-        printf '\nping() { :; }  # -R: report-back deliberately disabled at summon time\n'
+        printf '\n# -R: report-back deliberately disabled at summon time. Nobody is told of\n# a red run, so only a green one counts as reported.\nping() { [[ "$1" != 0 ]] || REPORTED=1; }\n'
     fi
     cat <<'EOF'
 
@@ -427,7 +433,7 @@ EOF
 # record. Written only to a terminal, so a redirected run stays clean.
 # Messages are short and built in-process: no gate commands, and nothing
 # code-like on an argv (the SentinelOne rule above). The pi-post ping stays
-# the delivery; a green window closes after 10s and takes its record along.
+# the delivery; a reported window closes after 10s and takes its record along.
 status() {
     [[ -t 1 ]] || return 0
     local msg title
@@ -512,8 +518,9 @@ map_close "\$ANVIL_STATUS"
 ledger "\$ANVIL_STATUS"
 ping "\$ANVIL_STATUS"
 echo
-if [[ \$ANVIL_STATUS -eq 0 && $keep_window -eq 0 && -n "\${REX_BLOCK:-}" ]]; then
-    echo "[DONE] $window green. Closing this window in 10s (Ctrl-C to keep). result: \$RESULT"
+if [[ $keep_window -eq 0 && \$REPORTED -eq 1 && -n "\${REX_BLOCK:-}" ]] \\
+    && jq -e '.passed != null' "\$RESULT" >/dev/null 2>&1; then
+    echo "[DONE] $window finished (exit \$ANVIL_STATUS). Closing this window in 10s (Ctrl-C to keep). result: \$RESULT"
     sleep 10 && $(printf '%q' "$term") close-self
 else
     echo "[DONE] $window finished (exit \$ANVIL_STATUS). Pane stays open; result: \$RESULT"

@@ -228,7 +228,9 @@ by installers) moved into .bash_exports; .local/bin was already there.
   to a terminal, with short messages. Tested in Rex: working mid-run;
   error after a red gate, window kept; done after a green gate (`-k`);
   the pi-post ping still arrives; nothing written when not on a terminal.
-  A green window closes after 10s, so `done` is brief; `error` stays.
+  Since 2026-12-23 a window closes 10s after any run that wrote a result
+  and delivered its ping, so `done` and a red-gate `error` are brief; an
+  `error` that stays means a crash, no result or an undelivered ping.
 - Deferred after two counsel reviews: OSC 7501 in pr-wait.sh (it runs
   detached, with no terminal), a Lua events watchdog (Rex's exit event
   fires for the tab's shell, not typed commands; it dies on restarts),
