@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # the full Catppuccin palette, used or not
 
 hostname=$(hostname)
 rosewater='#f5e0dc'

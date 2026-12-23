@@ -5,7 +5,6 @@
 
 SKETCHYBAR="/opt/homebrew/bin/sketchybar"
 AEROSPACE="/opt/homebrew/bin/aerospace"
-JQ="/usr/bin/jq"
 SED="/usr/bin/sed"
 AEROSPACE_CONFIG="$HOME/.config/aerospace/aerospace.toml"
 STATE_FILE="/tmp/sketchybar-state"

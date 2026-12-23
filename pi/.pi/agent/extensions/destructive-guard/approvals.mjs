@@ -218,6 +218,7 @@ export function list({ dir = approvalsDir(), all = false, now = Date.now() } = {
  * one source of truth, so the hash check in waitFor covers both.
  * @param {{ id: string, hash: string, expires: number }} req
  * @param {(o: { timeout: number, signal: AbortSignal }) => Promise<boolean>} confirm
+ * @param {{ dir?: string, signal?: AbortSignal, pollMs?: number }} [opts]
  * @returns {Promise<"approved" | "denied" | "expired" | "aborted">}
  */
 export async function waitWithDialog(req, confirm, { dir = approvalsDir(), signal, pollMs = 1000 } = {}) {
@@ -248,6 +249,9 @@ export async function waitWithDialog(req, confirm, { dir = approvalsDir(), signa
 /**
  * Wait for the answer to a request the caller made. Resolves "approved" only
  * when the stored hash is the hash of the call the caller holds.
+ * @param {string} id
+ * @param {string} hash
+ * @param {{ dir?: string, signal?: AbortSignal, pollMs?: number }} [opts]
  * @returns {Promise<"approved" | "denied" | "expired" | "aborted">}
  */
 export function waitFor(id, hash, { dir = approvalsDir(), signal, pollMs = 1000 } = {}) {

@@ -15,7 +15,6 @@
 
 STATE_FILE="$HOME/.no_suspend_state"
 CONFIG_DIR="$HOME/.config/hypr"
-ORIG_CONFIG="$CONFIG_DIR/hypridle.conf"
 TEMP_CONFIG="$CONFIG_DIR/hypridle.conf.no_suspend"
 
 create_no_suspend_config() {

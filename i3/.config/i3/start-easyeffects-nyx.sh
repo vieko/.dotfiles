@@ -20,7 +20,7 @@ flatpak run com.github.wwmm.easyeffects --gapplication-service --load-preset /ho
 check_command "Starting EasyEffects + loading preset"
 
 # wait for EasyEffects to start
-for i in {1..10}; do
+for _ in {1..10}; do
     if flatpak ps | grep -q com.github.wwmm.easyeffects; then
         break
     fi
