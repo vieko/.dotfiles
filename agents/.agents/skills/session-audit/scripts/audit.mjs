@@ -186,6 +186,8 @@ const bashCat = (cmd) => BASH_CATS.find(([, re]) => re.test(cmd))?.[0] ?? "other
 const GIT_WRITE = /\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|add|commit|push|pull|merge|rebase|checkout|switch|worktree|stash|reset|restore|clone|apply|cherry-pick|tag)\b/;
 // A lookup call only reads: `read`, a bash command in the lookup category
 // with no heredoc, or git with no write subcommand.
+// The lookup-batch extension (pi/.pi/agent/extensions/lookup-batch.ts) has a
+// copy of this rule; keep the two in step when one changes.
 const isLookup = (call) => call.name === "read" || (call.name === "bash" && !call.cmd.includes("<<") && (call.cat === "lookup" || (call.cat === "git" && !GIT_WRITE.test(call.cmd))));
 // Learning signals: typed prompts that correct the agent, and typed prompts
 // that name a skill's quoted trigger phrase in a session that never loaded
