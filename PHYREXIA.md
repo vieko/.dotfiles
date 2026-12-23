@@ -194,6 +194,17 @@ why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
   The bake-off did not settle this: the two blind readers split by model
   family (fable's reader ranked fable first, astra's ranked sol and astra
   first). Change it only after a third-family or human read.
+  **Trial, 2026-12-23 to 2026-12-30**: small, well-defined briefs go to
+  Sonnet 5.6: `-m anthropic/claude-sonnet-5.6:high` (high, as tested; the
+  `sonnet` alias binds 5.5 at medium). It fits when the brief has a clear
+  finished state and touches a few files. Fable keeps the rest, and all
+  security, permission, privacy, concurrency, deletion and database work.
+  Log each task in `~/scratch/sonnet-familiar-trial-notes.md`: date, task,
+  cost, corrections, review findings by severity. Stop early on a blocker
+  its own checks missed, or on a second hang or damaged edit. Evidence:
+  blind test on five bake-off specs, 9 of 10 runs passed at 12% to 23% of
+  fable's cost (`~/scratch/neon-sonnet-coding-test-assessment.md`);
+  Gemini 4 Neon failed the same test, so do not use it here.
   `-m sol` for a brief that is mechanical but has no gate. Familiars run
   with `PI_COUNSEL=off`; summon with `-C` when the brief needs counsel.
 - **Golem**: anvil `--model sol` (gpt-6.2-sol, since 2026-11-28), also
