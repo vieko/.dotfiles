@@ -167,7 +167,7 @@ const extUsage = new Map();
 // gaps, and counts the two turn shapes that add turns without adding work:
 // one lookup per turn, and sleep-polling. One-token menu replies are not
 // counted (closed 2026-11-09, see ../SKILL.md).
-const time = { modelMs: 0, timedTurns: 0, toolMs: 0, replyMs: 0, replies: 0, byTool: {}, bashCats: {}, one: 0, many: 0, none: 0, lookTurns: 0, lookRuns: 0, lookRunTurns: 0, sleepCalls: 0, sleepMs: 0, sleepGh: 0, sleepChains: 0, sleepChainTurns: 0 };
+const time = { modelMs: 0, timedTurns: 0, toolMs: 0, replyMs: 0, replies: 0, byTool: {}, bashCats: {}, one: 0, many: 0, none: 0, lookTurns: 0, lookRuns: 0, lookRunTurns: 0, sleepCalls: 0, sleepMs: 0, sleepGh: 0, sleepChains: 0, sleepChainTurns: 0, byModel: {} };
 // First match wins, so a chained command counts once and its whole duration
 // goes to that category.
 const BASH_CATS = [
@@ -186,6 +186,8 @@ const bashCat = (cmd) => BASH_CATS.find(([, re]) => re.test(cmd))?.[0] ?? "other
 const GIT_WRITE = /\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|add|commit|push|pull|merge|rebase|checkout|switch|worktree|stash|reset|restore|clone|apply|cherry-pick|tag)\b/;
 // A lookup call only reads: `read`, a bash command in the lookup category
 // with no heredoc, or git with no write subcommand.
+// The lookup-batch extension (pi/.pi/agent/extensions/lookup-batch.ts) has a
+// copy of this rule; keep the two in step when one changes.
 const isLookup = (call) => call.name === "read" || (call.name === "bash" && !call.cmd.includes("<<") && (call.cat === "lookup" || (call.cat === "git" && !GIT_WRITE.test(call.cmd))));
 // Learning signals: typed prompts that correct the agent, and typed prompts
 // that name a skill's quoted trigger phrase in a session that never loaded
@@ -311,11 +313,17 @@ for (const dir of readdirSync(root)) {
 		let prevIdx = -1;
 		let lastAsst = null;
 		let lookRun = 0;
+		let lookModel = null;
 		let sleepRun = 0;
+		// A run goes to the model of its last turn.
 		const endLook = () => {
 			if (lookRun >= 2) {
 				time.lookRuns++;
 				time.lookRunTurns += lookRun;
+				if (lookModel) {
+					time.byModel[lookModel].runs++;
+					time.byModel[lookModel].runTurns += lookRun;
+				}
 			}
 			lookRun = 0;
 		};
@@ -496,10 +504,15 @@ for (const dir of readdirSync(root)) {
 			if (turnCalls.length === 1) time.one++;
 			else if (turnCalls.length > 1) time.many++;
 			else time.none++;
+			const shape = (time.byModel[model] ??= { turns: 0, many: 0, look: 0, runs: 0, runTurns: 0 });
+			shape.turns++;
+			if (turnCalls.length > 1) shape.many++;
 			const only = turnCalls.length === 1 ? calls.get(turnCalls[0].id) : null;
 			if (only && isLookup(only)) {
 				time.lookTurns++;
+				shape.look++;
 				lookRun++;
+				lookModel = model;
 			} else endLook();
 			if (only?.cat === "sleep") sleepRun++;
 			else endSleep();
@@ -682,6 +695,9 @@ if (time.timedTurns) {
 	for (const [k, v] of Object.entries(time.bashCats).sort((a, b) => b[1].ms - a[1].ms)) P(`| ${k} | ${v.n} | ${hrs(v.ms)} | ${secs(v.ms, v.n)} |`);
 	const saved = time.lookRunTurns - time.lookRuns;
 	P(`Turn shape: ${time.one} turns with one tool call, ${time.many} with more than one, ${time.none} with none. Lookup runs: ${time.lookTurns} turns have one read-only call; ${time.lookRunTurns} of them sit in ${time.lookRuns} runs of 2 or more. One batch per run removes at most ${saved} turns (${totals.turns ? ((100 * saved) / totals.turns).toFixed(0) : 0}% of turns).`);
+	const pct = (a, b) => `${b ? ((100 * a) / b).toFixed(0) : 0}%`;
+	const shapes = Object.entries(time.byModel).filter(([, v]) => v.turns >= 50).sort((a, b) => b[1].turns - a[1].turns);
+	if (shapes.length) P(`Turn shape by model (50 turns or more): ${shapes.map(([k, v]) => `${k} ${v.turns} turns, ${pct(v.many, v.turns)} with more than one call, ${pct(v.look, v.turns)} single lookups, at most ${pct(v.runTurns - v.runs, v.turns)} to remove`).join("; ")}.`);
 	P(`Sleep: ${time.sleepCalls} bash calls with \`sleep\`, ${hrs(time.sleepMs)} (the wait itself is in that time). ${time.sleepGh} of them call \`gh\` (a PR or CI poll; pr-wait covers it). Chains of 2 or more consecutive sleep turns: ${time.sleepChains}, ${time.sleepChainTurns} turns.`);
 } else P(`No durations recorded (pi writes \`durationMs\` on assistant turns and tool results; older session files have none).`);
 P();
