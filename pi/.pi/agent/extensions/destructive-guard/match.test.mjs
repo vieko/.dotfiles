@@ -332,3 +332,60 @@ test("the owner's list asks: flags, env vars, paid or removed resources, repo se
 	];
 	for (const c of ok) assert.equal(rule(c), null, c);
 });
+
+test("the owner's list: multi-line commands, placeholders, option order and runners", () => {
+	const never = [
+		"gh api \\\n  --method PUT \\\n  repos/o/r/pulls/1/merge",
+		"gh pr merge 1 \\\n  --squash \\\n  --admin",
+		"gh api -X PUT repos/{owner}/{repo}/pulls/1/merge",
+		'gh api -X PUT "repos/$OWNER/$REPO/pulls/${N}/merge"',
+		"gh api -X PUT repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/1/merge",
+		"gh -R o/r pr merge 1 --admin",
+		"gh pr merge 1 --admin=true",
+		"gh api repos/o/r/pulls/1/merge -fmerge_method=squash",
+		"gh api -X=PUT repos/o/r/pulls/1/merge",
+		"if gh pr merge 1 --admin; then echo; fi",
+	];
+	for (const c of never) assert.equal(checkCommand(c)?.rule, "merge-bypass", c);
+	const confirm = [
+		"git push \\\n  --force",
+		"echo $(git push --force)",
+		"f() { git push --force; }",
+		"{ vercel --prod; }",
+		'gh api -X PUT "repos/{owner}/{repo}/branches/main/protection"',
+		"gh api repos/{owner}/{repo} -X PATCH -F allow_auto_merge=true",
+		"gh api https://api.github.com/repos/o/r -X DELETE",
+		"vercel flags \\\n  disable x",
+		"vercel flags rm x",
+		"vercel flags labels add x",
+		"vercel project delete app",
+		"vercel project protection app disable",
+		"vercel integration resource delete x",
+		"vercel integration-resource delete x",
+		"vercel buy credits",
+		"npx vercel@latest env rm FOO production",
+		"npx vercel@latest --prod",
+		"pnpm --filter web exec vercel flags disable x",
+		"pnpm -C apps/web exec vercel flags disable x",
+		"vercel env run -- npx tsx scripts/records-db.ts migrate",
+	];
+	for (const c of confirm) assert.equal(checkCommand(c)?.tier, "confirm", c);
+	const ok = [
+		'grep -rn ".env.temp" docs',
+		"grep -rn '.pi/agent/auth.json' docs",
+		'echo ".secrets/" >> .gitignore',
+		'pnpm vitest run -t "publish"',
+		'pnpm exec vitest -t "db:push"',
+		"pnpm eslint scripts/matchups-push.ts",
+		"npx prettier --check scripts/matchups-push.ts",
+		"node --check scripts/matchups-push.ts",
+		"gh repo edit --help",
+		"pnpm records:import --help",
+		"vercel flags rules 2>&1",
+		'rg "do" vercel',
+		"vercel constructor x",
+		"vercel toString",
+		"vercel --version 2>&1 | tail -1",
+	];
+	for (const c of ok) assert.equal(checkCommand(c), null, c);
+});
