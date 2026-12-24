@@ -277,8 +277,9 @@ instruction.**
 
 A harness check enforces the main cases in Pi, Claude Code and fx
 (`~/.pi/agent/extensions/destructive-guard/`): deploys, publishes,
-migrations, force-push, `reset --hard` and credential reads ask the
-user. A block is the answer: do not route
+migrations, force-push, `reset --hard`, credential reads, Vercel flag,
+environment variable and resource changes, and repo settings ask the
+user; a merge that skips required checks is always blocked. A block is the answer: do not route
 around it, ask. The check is an accident guard, not a sandbox, so these
 rules still apply to everything it misses.
 

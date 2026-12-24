@@ -275,3 +275,117 @@ test("kit scripts that write to slack go to the pi slack app; reads and drafts p
 	assert.equal(kit("await slack.reactions_add({})")?.rule, "kit-slack-write");
 	assert.equal(kit("await slack.conversations_create({ name: 'x' })")?.rule, "kit-slack-write");
 });
+
+test("the owner's list asks: flags, env vars, paid or removed resources, repo settings, direct database scripts", () => {
+	const rule = (c) => checkCommand(c)?.rule ?? null;
+	const asks = {
+		"vercel flags disable phone-coming-soon": "vercel-flags",
+		"timeout 60 vercel flags create show-drills --kind boolean": "vercel-flags",
+		"vercel --scope team flags set x --environment production": "vercel-flags",
+		"vercel flags rules add x": "vercel-flags",
+		"echo v | vercel env add FOO production": "vercel-env",
+		"npx vercel env rm FOO production": "vercel-env",
+		"vercel integration add neon": "vercel-resource",
+		"vercel domains buy x.com": "vercel-resource",
+		"vercel project rm app": "vercel-resource",
+		"vercel remove app": "vercel-resource",
+		"vercel api /v9/projects/x -X PATCH -F a=true": "vercel-api",
+		"npx tsx scripts/records-db.ts migrate": "writer-script",
+		"pnpm --filter web exec tsx scripts/records-db.ts dismiss web:1 --write": "writer-script",
+		"DATABASE_URL=$U pnpm matchups:push results/matchups.json": "writer-script",
+		"pnpm --filter web records:import": "writer-script",
+		"cat .env.temp": "secret-read",
+		"gh api repos/o/r/rulesets/1 -X DELETE": "repo-admin",
+		'gh api "repos/o/r/rulesets" --method POST --input x.json': "repo-admin",
+		"gh api repos/o/r -X DELETE": "repo-admin",
+		"gh repo delete o/r": "repo-admin",
+	};
+	for (const [c, r] of Object.entries(asks)) {
+		assert.equal(rule(c), r, c);
+		assert.equal(checkCommand(c)?.tier, "confirm", c);
+	}
+	for (const c of ["gh pr merge 1 --squash --admin", "gh api repos/o/r/pulls/1/merge -X PUT", 'gh api "repos/$R/pulls/$n/merge" -X PUT -f sha=x']) {
+		assert.equal(checkCommand(c)?.tier, "never", c);
+		assert.ok(checkCommand(c)?.hint, c);
+	}
+	const ok = [
+		"vercel flags",
+		"vercel flags list --json",
+		"vercel flags inspect x",
+		"vercel flags rules list x",
+		"vercel flags create --help",
+		"vercel env ls production",
+		"vercel env pull",
+		"vercel project ls",
+		"vercel domains inspect x.com",
+		"vercel api /v9/projects/x",
+		"npx tsx scripts/records-db.ts migrate --dry-run",
+		"npx tsx scripts/records-db.ts dismiss web:1",
+		"npx tsx scripts/records-db.ts pull",
+		"pnpm matchups:push x.json --dry-run",
+		"sed -n 1,20p scripts/records-db.ts",
+		"gh pr merge 1 --merge --match-head-commit abc",
+		"gh api repos/o/r/rulesets/1 --jq .rules",
+		"gh api repos/o/r/pulls/1/update-branch -X PUT",
+		"git push origin --delete feat/x",
+		"git branch -D feat/x",
+	];
+	for (const c of ok) assert.equal(rule(c), null, c);
+});
+
+test("the owner's list: multi-line commands, placeholders, option order and runners", () => {
+	const never = [
+		"gh api \\\n  --method PUT \\\n  repos/o/r/pulls/1/merge",
+		"gh pr merge 1 \\\n  --squash \\\n  --admin",
+		"gh api -X PUT repos/{owner}/{repo}/pulls/1/merge",
+		'gh api -X PUT "repos/$OWNER/$REPO/pulls/${N}/merge"',
+		"gh api -X PUT repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/1/merge",
+		"gh -R o/r pr merge 1 --admin",
+		"gh pr merge 1 --admin=true",
+		"gh api repos/o/r/pulls/1/merge -fmerge_method=squash",
+		"gh api -X=PUT repos/o/r/pulls/1/merge",
+		"if gh pr merge 1 --admin; then echo; fi",
+	];
+	for (const c of never) assert.equal(checkCommand(c)?.rule, "merge-bypass", c);
+	const confirm = [
+		"git push \\\n  --force",
+		"echo $(git push --force)",
+		"f() { git push --force; }",
+		"{ vercel --prod; }",
+		'gh api -X PUT "repos/{owner}/{repo}/branches/main/protection"',
+		"gh api repos/{owner}/{repo} -X PATCH -F allow_auto_merge=true",
+		"gh api https://api.github.com/repos/o/r -X DELETE",
+		"vercel flags \\\n  disable x",
+		"vercel flags rm x",
+		"vercel flags labels add x",
+		"vercel project delete app",
+		"vercel project protection app disable",
+		"vercel integration resource delete x",
+		"vercel integration-resource delete x",
+		"vercel buy credits",
+		"npx vercel@latest env rm FOO production",
+		"npx vercel@latest --prod",
+		"pnpm --filter web exec vercel flags disable x",
+		"pnpm -C apps/web exec vercel flags disable x",
+		"vercel env run -- npx tsx scripts/records-db.ts migrate",
+	];
+	for (const c of confirm) assert.equal(checkCommand(c)?.tier, "confirm", c);
+	const ok = [
+		'grep -rn ".env.temp" docs',
+		"grep -rn '.pi/agent/auth.json' docs",
+		'echo ".secrets/" >> .gitignore',
+		'pnpm vitest run -t "publish"',
+		'pnpm exec vitest -t "db:push"',
+		"pnpm eslint scripts/matchups-push.ts",
+		"npx prettier --check scripts/matchups-push.ts",
+		"node --check scripts/matchups-push.ts",
+		"gh repo edit --help",
+		"pnpm records:import --help",
+		"vercel flags rules 2>&1",
+		'rg "do" vercel',
+		"vercel constructor x",
+		"vercel toString",
+		"vercel --version 2>&1 | tail -1",
+	];
+	for (const c of ok) assert.equal(checkCommand(c), null, c);
+});
