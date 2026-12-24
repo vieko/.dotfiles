@@ -51,6 +51,26 @@ const RUNNABLE = new Set(["drizzle-kit", "prisma", "changeset", "vercel", "vc"])
  */
 const WRITER_SCRIPTS = new Set(["db-run.sh", "db-run-dev.sh", "matchups-push-run.sh"]);
 
+/**
+ * The same database scripts run without a wrapper (`npx tsx scripts/records-db.ts`)
+ * or through their package.json names. `off` commands write unless --dry-run is
+ * passed; `on` commands write only with --write.
+ */
+const DB_SCRIPT_OFF = new Set(["migrate", "import", "backfill-deployment", "push-local"]);
+const DB_SCRIPT_ON = new Set(["dismiss", "undo", "concession-recount"]);
+
+// `vercel` options that take a value, so the value is not read as the subcommand.
+const VERCEL_VALUE_OPTS = new Set(["--scope", "-S", "--team", "-T", "--cwd", "--token", "-t", "--local-config", "-A", "--global-config", "-Q", "--project"]);
+const VERCEL_FLAG_WRITES = new Set(["create", "set", "update", "split", "rollout", "delete", "archive", "unarchive", "disable", "enable"]);
+const VERCEL_FLAG_GROUPS = new Set(["targeting", "rules", "targets", "segments", "entities", "sdk-keys", "connections"]);
+const VERCEL_READS = new Set(["list", "ls", "inspect", "get"]);
+const VERCEL_RESOURCE_WRITES = {
+	project: new Set(["rm", "remove"]),
+	projects: new Set(["rm", "remove"]),
+	integration: new Set(["add", "accept-terms", "update", "remove", "rm"]),
+	domains: new Set(["add", "buy", "move", "transfer-in", "remove", "rm", "renew", "auto-renew"]),
+};
+
 // Private keys and credential stores. Public keys and ssh config are fine.
 const SECRET_PATHS = [
 	/(^|\/)\.ssh\/id_[^/]*$(?<!\.pub)/,
@@ -59,6 +79,7 @@ const SECRET_PATHS = [
 	/(^|\/)\.pi\/agent\/auth\.json$/,
 	/(^|\/)\.aws\/credentials$/,
 	/(^|\/)\.config\/gh\/hosts\.yml$/,
+	/(^|\/)\.env\.temp$/, // BattleMox keeps the production DATABASE_URL here
 ];
 
 const ENV_FILE = /(^|\/)\.env(\.[A-Za-z0-9_-]+)*$/;
@@ -135,14 +156,16 @@ function stripHeredocs(cmd) {
 
 /**
  * Pull out the script of `bash -c '...'` and `eval "..."` so it is checked as
- * a command, then blank every quoted string so its words cannot match.
+ * a command, then blank every quoted string so its words cannot match. A
+ * quoted single word (`gh api "repos/o/r/rulesets"`) means the same without
+ * its quotes, so it is kept.
  */
 function unquote(cmd) {
 	const inner = [];
 	const shellC = /\b(?:bash|sh|zsh|dash)\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	for (const re of [shellC, evalRe]) for (const m of cmd.matchAll(re)) inner.push(m[2]);
-	const blanked = cmd.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\])*"/g, '""');
+	const blanked = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => (/^[\w./:@=$~+-]+$/.test(q.slice(1, -1)) ? q.slice(1, -1) : '""'));
 	return { blanked, inner };
 }
 
@@ -193,6 +216,51 @@ function writerScript(w) {
 	const base = (x) => x.replace(/^.*\//, "");
 	if (WRITER_SCRIPTS.has(w[0])) return w[0];
 	if (SHELLS.has(w[0]) || w[0] === "source" || w[0] === ".") return w.slice(1).map(base).find((x) => WRITER_SCRIPTS.has(x)) ?? null;
+	return null;
+}
+
+/** A database script run by its file or package.json name, in a form that writes. */
+function dbScript(w) {
+	let i = w.findIndex((x) => /(^|\/)(records-db|matchups-push)\.ts$/.test(x));
+	let name;
+	let command;
+	if (i >= 0 && (PKG.has(w[0]) || w[0] === "tsx" || w[0] === "node")) {
+		name = w[i].replace(/^.*\//, "");
+		command = name === "matchups-push.ts" ? "import" : w[i + 1];
+	} else if (PKG.has(w[0])) {
+		i = w.findIndex((x) => x === "matchups:push" || /^records:(import|backfill-deployment|push-local|concession-recount)$/.test(x));
+		if (i < 0) return null;
+		name = w[i];
+		command = name === "matchups:push" ? "import" : name.slice("records:".length);
+	}
+	const writes = (DB_SCRIPT_OFF.has(command) && !w.includes("--dry-run")) || (DB_SCRIPT_ON.has(command) && w.includes("--write"));
+	return writes ? name : null;
+}
+
+/** `gh api` with a method other than GET, given or implied by a field. */
+function ghApiWrites(w) {
+	const i = w.findIndex((x) => x === "-X" || x === "--method");
+	const m = i >= 0 ? w[i + 1] : w.map((x) => /^(?:-X|--method=)(\w+)$/.exec(x)?.[1]).find(Boolean);
+	if (m) return m.toUpperCase() !== "GET";
+	return w.some((x) => /^(-f|-F|--field|--raw-field|--input)(=|$)/.test(x));
+}
+
+/** @returns {Hit | null} */
+function checkGh(w) {
+	const pos = w.slice(1).filter((x) => !x.startsWith("-"));
+	const hint = "Merge with `gh pr merge <n> --match-head-commit <sha>` once the checks are green (BattleMox: .claude/scripts/merge-queue.sh). If a check is red, report it.";
+	if (pos[0] === "pr" && pos.includes("merge") && w.includes("--admin"))
+		return { tier: "never", rule: "merge-bypass", reason: "an admin merge skips the required checks", hint };
+	if (pos[0] === "api" && ghApiWrites(w)) {
+		if (w.some((x) => /\/pulls\/[^/]+\/merge$/.test(x)))
+			return { tier: "never", rule: "merge-bypass", reason: "a merge through the API skips the required checks when your account may bypass them", hint };
+		if (w.some((x) => /\/(rulesets|protection)(\/|$)/.test(x)))
+			return { tier: "confirm", rule: "repo-admin", reason: "this changes which checks protect a branch" };
+		if (w.some((x) => /^\/?repos\/[^/]+\/[^/]+$/.test(x)))
+			return { tier: "confirm", rule: "repo-admin", reason: "this changes or deletes the repository" };
+	}
+	if (pos[0] === "repo" && ["delete", "archive", "edit", "rename"].includes(pos[1]))
+		return { tier: "confirm", rule: "repo-admin", reason: `gh repo ${pos[1]} changes the repository itself` };
 	return null;
 }
 
@@ -279,6 +347,12 @@ function checkWords(w, raw, opts = {}) {
 		return null;
 	}
 
+	const db = dbScript(w);
+	if (db) return { tier: "confirm", rule: "writer-script", reason: `${db} writes to whichever database DATABASE_URL points at` };
+
+	const gh = prog === "gh" ? checkGh(w) : null;
+	if (gh) return gh;
+
 	if (prog === "gh" && opts.inbox) {
 		const pos = w.slice(1).filter((x) => !x.startsWith("-"));
 		if (pos[0] === "pr" && ["create", "merge"].includes(pos[1]))
@@ -287,8 +361,17 @@ function checkWords(w, raw, opts = {}) {
 	}
 
 	if (prog === "vercel" || prog === "vc") {
-		const pos = w.slice(1).filter((x) => !x.startsWith("-"));
-		const sub = pos[0];
+		if (w.includes("--help") || w.includes("-h")) return null;
+		const pos = w.slice(1).filter((x, i) => !x.startsWith("-") && !VERCEL_VALUE_OPTS.has(w[i]));
+		const [sub, action, nested] = pos;
+		if (sub === "flags" && (VERCEL_FLAG_WRITES.has(action) || (VERCEL_FLAG_GROUPS.has(action) && nested && !VERCEL_READS.has(nested))))
+			return { tier: "confirm", rule: "vercel-flags", reason: "this changes a feature flag, which reaches players or users without a deploy" };
+		if (sub === "env" && ["add", "rm", "remove", "update"].includes(action))
+			return { tier: "confirm", rule: "vercel-env", reason: `vercel env ${action} changes the project's environment variables` };
+		if (["rm", "remove", "install"].includes(sub) || VERCEL_RESOURCE_WRITES[sub]?.has(action))
+			return { tier: "confirm", rule: "vercel-resource", reason: "this removes, buys or reconnects something on Vercel" };
+		if (sub === "api" && ghApiWrites(w))
+			return { tier: "confirm", rule: "vercel-api", reason: "this changes the Vercel project through its API" };
 		const deploys = new Set(["deploy", "promote", "rollback", "redeploy"]);
 		if (sub === undefined || deploys.has(sub) || w.includes("--prod") || w.includes("--production"))
 			return { tier: "confirm", rule: "vercel-deploy", reason: "this deploys or changes a live deployment" };
