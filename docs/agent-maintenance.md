@@ -349,13 +349,16 @@ seeds contracts there, not at their repo path). The wrapper prints the
 lane, and `~/scratch/logs/summons.log` gets `lane=` (plus `why=` for a
 fallback) on the dispatch line and a `kind=golem-result ... lane= exit=
 passed=` line on every exit. `--sandbox` refuses instead of falling back;
-`--local` skips the sandbox. Generated requests set `rebuildSnapshot: true`
+`--local=<why>` skips the sandbox and logs `why="--local: <why>"`; a bare
+`--local` is refused, so every Mac run says why. Generated requests set `rebuildSnapshot: true`
 (a repo with no exact or near snapshot gets one built on first use),
 `vcpus` from `ANVIL_SANDBOX_VCPUS` (default 4, and 8 for vercel/gtm: its
 type-check gate is killed for memory at 4 vCPU / 8 GB) and `timeoutMs` from
 `ANVIL_SANDBOX_TIMEOUT_MS` (default 2 hours). The controller still refuses
 some runs after dispatch starts (an exit 4 before any sandbox spend); the
-ping quotes why, and the summoner reruns with `--local`. It runs the controller in
+ping quotes why, and the summoner reruns with
+`--local='<cause>'`. The controller appends a "Sandbox run" note to the
+spec: no network, skip `git fetch` and installs even when AGENTS.md asks. It runs the controller in
 `scripts/sandbox/anvil-sandbox.mjs`, not anvil-side orchestration. This lane is
 live since the GTMENG-4177 replay of 2026-11-09 (ledger on anvil#59), and went
 per-repo in anvil#63: snapshots are built and selected per repository (by

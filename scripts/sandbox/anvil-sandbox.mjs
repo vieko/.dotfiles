@@ -30,6 +30,14 @@ export function anvilRefreshCommand(from, to) {
 }
 const SHA_RE = /^[0-9a-f]{40}$/i;
 const COLLECTION_RESERVE_MS = 5 * 60_000;
+// dotfiles#73: repo docs (gtm's AGENTS.md) ask for `git fetch origin main`; the agent policy
+// blocks github.com, which cost 5712 two attempts and ended 5250 after the fetch with no edit.
+export const SANDBOX_SPEC_NOTE = `
+
+## Sandbox run
+
+This run is in a sandbox with no access to github.com or the npm registry. The checkout is already at the right base commit and its dependencies are installed. Skip every step that needs the network, such as \`git fetch\`, \`git pull\`, \`git push\`, \`gh\`, or a package install, even when AGENTS.md asks for it, and do the task on the current checkout.
+`;
 // anvil runs detached and is polled (dotfiles#73): each request is short, and a failed one is retried.
 // A poll is a wait of at most POLL_WAIT_MS: the API reports an exit code only to a wait request.
 const POLL_WAIT_MS = 20_000;
@@ -338,7 +346,7 @@ export async function runController(requestPath, effects) {
     }
     await output('bash', ['-lc', `mkdir -p ${q(home+'/input')} ${q(remoteRepo)} && git -C ${q(remoteRepo)} init -q && git -C ${q(remoteRepo)} remote add origin ${q(req.repoUrl)} && git -C ${q(remoteRepo)} fetch --depth=1 --filter=blob:none origin ${q(req.forkSha)} && git -C ${q(remoteRepo)} checkout --detach ${q(req.forkSha)}`]);
     phase('clone');
-    const inputs = [{ path: remoteSpec, content: specContent }];
+    const inputs = [{ path: remoteSpec, content: specContent + SANDBOX_SPEC_NOTE }];
     // anvil resolves --contract relative to the source repo and copies it into the worktree, so
     // contracts land untracked under the clone; anvil's status checks run in the worktree only.
     for (const c of contractContents) inputs.push({ path: `${remoteRepo}/.anvil-input/${c.name}`, content: c.content });

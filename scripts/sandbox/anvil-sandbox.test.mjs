@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { runController, validateRequest, anvilBucket, anvilRefreshCommand, hostGit, credentialExpiryMessage, waitBriefly } from './anvil-sandbox.mjs';
+import { runController, validateRequest, anvilBucket, anvilRefreshCommand, hostGit, credentialExpiryMessage, waitBriefly, SANDBOX_SPEC_NOTE } from './anvil-sandbox.mjs';
 
 // snapshotId and ghStsPolicy are optional (anvil#63); their own tests live below this loop.
 const keys=['repoUrl','forkSha','specPath','gate','scopes','contracts','model','teamId','projectId','vcpus','timeoutMs','localRepo','dispatchId'];
@@ -607,3 +607,5 @@ test('sandbox runner includes refusal and anvil-refresh ping details while non-s
     assert.equal(ordinary.stdout.includes('ANVIL_SUMMONER_ADDRESS'), false);
   } finally { await fsNative.rm(root, { recursive: true, force: true }); }
 });
+
+test('the spec in the sandbox ends with the no-network note (dotfiles#73)',async()=>{const f=await fixture();await f.run();const files=f.calls.filter(c=>c[0]==='writeFiles').flatMap(c=>c[1]);const spec=files.find(file=>file.path.endsWith('-spec.md'));assert.ok(spec,'spec written');assert.ok(spec.content.endsWith(SANDBOX_SPEC_NOTE));assert.match(spec.content,/Skip every step that needs the network/);await f.clean();});
