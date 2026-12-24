@@ -49,8 +49,15 @@ for cross-family anti-collusion, sonnet Legions). CHAOS deltas:
   Evidence: `~/scratch/claude-token-usage-assessment.md`.
 - **Main-session trial (2026-12-24, review 2027-01-07):** small fixes and
   open designs stay in the opus session instead of going to a `fixer` or
-  `builder`. Compare Max usage and redone work with the weeks before; if
-  usage climbs without less rework, send small fixes back to `fixer`.
+  `builder`. Read one number: the share of `fixer` and `builder` runs that
+  work mostly alone (another one active in under half of their active
+  5-minute blocks). Baseline 2026-11-22 to 12-24: 65 of 206, 32%. Count
+  redone work separately. Do not compare Max usage with the weeks before:
+  the advisor, effort and model changed at the same time. Most delegation
+  (183 of 255 calls) came from battlemox's directing-session role, so the
+  rule that matters there is in its `references/workflow.md`: delegate
+  when work can run in parallel or the session is above about 150K of
+  context. The 150K line is a first guess; adjust it at the review.
 - **Builder trials (2026-11-25, review 2026-12-09):** `effort: medium`
   (thinking was 31% of builder output at high) and `autoCompactWindow:
   250000` (was 400K; 59% of builder cache reads came from calls above
