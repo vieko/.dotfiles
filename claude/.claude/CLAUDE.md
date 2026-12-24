@@ -132,30 +132,35 @@ required checks.
 
 ## Delegation in Claude Code (Agent tool)
 
-Applies to subagents spawned with the Agent tool. Where a plane file
-(`PHYREXIA.md` / `CHAOS.md`) says otherwise, the plane file wins.
-Definitions live in `~/.claude/agents/`.
+Where a plane file (`PHYREXIA.md` / `CHAOS.md`) says otherwise, the plane
+file wins. Definitions live in `~/.claude/agents/`.
 
-- **`fixer`** (sonnet) -- the default for a small scoped change with a
-  tight brief and a verify gate: one bug, one flag removal, a copy or
-  small UI change.
-- **`researcher`** (sonnet, read-only) -- docs, pricing, platform
-  features, status pages, "how does X work here".
-- **`builder`** (opus, medium effort, 1h cache, one advisor call at
-  planning) -- one PR end to end that is too large or too open for a
-  fixer: architecture, cross-cutting changes, an ambiguous spec. Name WHY
-  in the summoning; escalate one spawn to fable with the Agent `model`
-  override only for a named reason. Pattern-following work with a tight
-  brief (e.g. battlemox pilot/deck/list tasks) goes to a fixer.
+Do the work in the main session by default, small fixes and open designs
+included. A subagent starts without your context and does not give a
+better answer to the same task. Delegate for one of these reasons, and
+name it in the brief:
+
+- independent pieces of work can run at the same time;
+- the output is long and only the conclusion matters;
+- a diff needs a reviewer that has not seen it being written.
+
+Which agent:
+
+- **`researcher`** (sonnet, read-only) -- long or many-source lookups. Do
+  a quick lookup directly.
+- **`fixer`** (sonnet) -- several independent, tightly specified changes
+  at once, or routine pattern work with a verify gate, to save usage.
+- **`builder`** (opus) -- one PR end to end while other work continues.
+  Settle the design before summoning. Override `model` to fable only for
+  a named reason.
 - **`general-purpose`** -- only when none of the above fit. `/code-review`
   runs on it and inherits the session model; leave that alone.
+
+Every diff still goes through review, whoever wrote it.
 
 Context discipline:
 
 - One task per session. At a task boundary, write a handoff to
-  `~/scratch/<topic>-handoff.md` and start a fresh session from it rather
-  than carrying a long context forward.
-- Keep a PR under roughly 2,000 changed lines; split the brief before
-  summoning if it will run larger.
-- In sessions that mostly merge, apply and check logs, turn the advisor
-  off (`/advisor off`).
+  `~/scratch/<topic>-handoff.md` and start a fresh session from it.
+- Keep a PR under roughly 2,000 changed lines; split it before starting
+  if it will run larger.

@@ -4,7 +4,7 @@
 # Why: Claude Code has no machine-local user settings layer
 # (~/.claude/settings.local.json is the project-local file for sessions started
 # in ~, not a host override), and settings.json supports no includes. Keys that
-# must differ per machine (plugin marketplace paths, autoMode rules, advisor and
+# must differ per machine (plugin marketplace paths, autoMode rules and
 # per-model settings) therefore cannot live in one tracked file.
 #
 # Pattern: hostname-keyed generation, mirroring pi/.pi/agent/setup-pi.sh. Only

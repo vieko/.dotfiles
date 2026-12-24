@@ -37,17 +37,20 @@ PHYREXIA's binding policy applies (opus Summoner, sonnet-default
 Familiars with escalation only for a named reason, luna-default Golems
 for cross-family anti-collusion, sonnet Legions). CHAOS deltas:
 
-- **Claude Code on the Max plan (2026-11-25):** Summoner and `builder`
-  default to opus; `fable` is an escalation for one session (`/model
-  fable`) or one spawn (Agent `model` override), with the reason named.
-  `advisorModel: fable` stays: an opus builder with a Fable advisor is
-  Anthropic's cheap-executor/strong-advisor pairing. Builders consult it
-  at most once, at planning, only when the brief leaves the design open;
-  never for pattern work (pilot/deck/list) or before done (the review
-  gate covers that). Why: week of 2026-11-18, about 81% of the Fable cap
-  went to Fable builders and their Fable-on-Fable advisor calls (82 runs,
-  mostly battlemox pilot/deck/list work), against 18% for the directing
-  sessions. Evidence: `~/scratch/claude-token-usage-assessment.md`.
+- **Claude Code on the Max plan (2026-11-25, revised 2026-12-24):** the
+  Summoner runs opus at medium effort and does the work itself unless
+  `~/.claude/CLAUDE.md` gives a reason to delegate. `fable` is an
+  escalation for one session (`/model fable`) or one spawn (Agent `model`
+  override), with the reason named; never for pattern work
+  (pilot/deck/list). The advisor is gone (Claude Code turns it off
+  2027-01-05). Why: week of 2026-11-18, about 81% of the Fable cap went to
+  Fable builders and their Fable-on-Fable advisor calls (82 runs, mostly
+  battlemox pilot/deck/list work), against 18% for the directing sessions.
+  Evidence: `~/scratch/claude-token-usage-assessment.md`.
+- **Main-session trial (2026-12-24, review 2027-01-07):** small fixes and
+  open designs stay in the opus session instead of going to a `fixer` or
+  `builder`. Compare Max usage and redone work with the weeks before; if
+  usage climbs without less rework, send small fixes back to `fixer`.
 - **Builder trials (2026-11-25, review 2026-12-09):** `effort: medium`
   (thinking was 31% of builder output at high) and `autoCompactWindow:
   250000` (was 400K; 59% of builder cache reads came from calls above
