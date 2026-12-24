@@ -57,7 +57,7 @@ for (const { label, result, status, verdict, passed, weak = false, stop = false 
 ]) {
 	test(`runner posts one stdin ping and records one result: ${label}`, (t) => {
 		const f = fixture(t);
-		expectCode(dispatch(f, ["--local"]), 0);
+		expectCode(dispatch(f, ["--local=test"]), 0);
 		const r = runRunner(f, {
 			FAKE_RESULT: result && JSON.stringify(result),
 			FAKE_ANVIL_EXIT: stop ? "0" : String(status),
@@ -76,12 +76,12 @@ for (const { label, result, status, verdict, passed, weak = false, stop = false 
 test("requires an address unless -R; an opted-out runner still logs its result", (t) => {
 	const f = fixture(t);
 	const noAddress = { env: { PI_SESSION_ADDRESS: undefined, PI_SESSION_ID: undefined } };
-	const missing = dispatch(f, ["--local"], noAddress);
+	const missing = dispatch(f, ["--local=test"], noAddress);
 	expectCode(missing, 1);
 	assert.match(missing.err, /no PI_SESSION_ADDRESS\/PI_SESSION_ID/);
 	assert.deepEqual(f.terminal(), []);
 
-	expectCode(dispatch(f, ["--local", "-R", "-k"], noAddress), 0);
+	expectCode(dispatch(f, ["--local=test", "-R", "-k"], noAddress), 0);
 	const r = runRunner(f, { FAKE_RESULT: JSON.stringify(GREEN) });
 	expectCode(r, 0);
 	assert.deepEqual(f.calls("pi-post"), []);
@@ -98,7 +98,7 @@ for (const { label, flags = [], env = {}, passed, closes } of [
 ]) {
 	test(`window: ${label}`, (t) => {
 		const f = fixture(t);
-		expectCode(dispatch(f, ["--local", ...flags]), 0);
+		expectCode(dispatch(f, ["--local=test", ...flags]), 0);
 		const r = runRunner(f, { FAKE_RESULT: JSON.stringify({ ...GREEN, passed }), FAKE_ANVIL_EXIT: passed ? "0" : "1", ...env });
 		assert.equal(f.terminal().some(({ args }) => args[0] === "close-self"), closes, r.out + r.err);
 		assert.equal(r.out.includes("Pane stays open"), !closes, r.out);
@@ -107,7 +107,7 @@ for (const { label, flags = [], env = {}, passed, closes } of [
 
 test("falls back to the session ID and bakes it into the runner", (t) => {
 	const f = fixture(t);
-	expectCode(dispatch(f, ["--local"], { env: { PI_SESSION_ADDRESS: undefined, PI_SESSION_ID: "legacy-session" } }), 0);
+	expectCode(dispatch(f, ["--local=test"], { env: { PI_SESSION_ADDRESS: undefined, PI_SESSION_ID: "legacy-session" } }), 0);
 	runRunner(f, { PI_SESSION_ADDRESS: "s-aaaaaaaaaaaa", FAKE_RESULT: JSON.stringify(GREEN) });
 	ping(f, 0, "legacy-session");
 });
@@ -116,7 +116,7 @@ test("scoped exports reach anvil, only their keys reach the ledger, and argv ret
 	const f = fixture(t);
 	const extras = ["--verify", "npm run check && echo '$done'", "--scope", "src/a b.js", ""];
 	const token = "private fixture value !$";
-	expectCode(dispatch(f, ["--local", "-m", "luna", "-e", `TEST_TOKEN=${token}`, "-e", "TEST_LABEL=example"], {}, extras), 0);
+	expectCode(dispatch(f, ["--local=test", "-m", "luna", "-e", `TEST_TOKEN=${token}`, "-e", "TEST_LABEL=example"], {}, extras), 0);
 	const row = only(f.ledger("golem"));
 	assert.match(row, / env=TEST_TOKEN TEST_LABEL$/);
 	expectCode(runRunner(f), 0);
@@ -135,7 +135,7 @@ for (const [index, tool] of ["anvil", "node", "pnpm", "npm"].entries()) {
 		for (const present of ["anvil", "node", "pnpm", "npm"].slice(0, index)) {
 			f.file(`scoped-bin/${present}`, "#!/bin/sh\nexit 0\n", 0o755);
 		}
-		const r = dispatch(f, ["--local", "-e", `PATH=${join(f.home, "scoped-bin")}`]);
+		const r = dispatch(f, ["--local=test", "-e", `PATH=${join(f.home, "scoped-bin")}`]);
 		expectCode(r, 2);
 		assert.ok(r.err.includes(`does not resolve '${tool}'`), r.err);
 		assert.deepEqual(f.terminal(), []);
@@ -144,11 +144,11 @@ for (const [index, tool] of ["anvil", "node", "pnpm", "npm"].entries()) {
 
 test("-S forwards a lowercase stream to open-window and rejects an invalid one", (t) => {
 	const f = fixture(t);
-	const invalid = dispatch(f, ["--local", "-S", "Bad Stream"]);
+	const invalid = dispatch(f, ["--local=test", "-S", "Bad Stream"]);
 	expectCode(invalid, 2);
 	assert.match(invalid.err, /-S takes lowercase words/);
 	assert.deepEqual(f.terminal(), []);
-	expectCode(dispatch(f, ["--local", "-S", "task-stream"]), 0);
+	expectCode(dispatch(f, ["--local=test", "-S", "task-stream"]), 0);
 	assert.deepEqual(only(f.terminal().filter(({ args }) => args[0] === "open-window")).args,
 		["open-window", WINDOW, f.home, "task-stream"]);
 });
@@ -169,13 +169,30 @@ test("sandbox refusal is fatal only with --sandbox and explains Mac fallback", (
 	assert.deepEqual(f.calls("anvil-sandbox.mjs"), []);
 });
 
+test("a bare --local is refused before any window opens", (t) => {
+	const f = fixture(t);
+	for (const flag of ["--local", "--local=", "--local=  "]) {
+		const r = dispatch(f, [flag]);
+		expectCode(r, 2);
+		assert.match(r.err, /--local.*reason/);
+	}
+	assert.deepEqual(f.terminal(), []);
+	assert.deepEqual(f.ledger("golem"), []);
+});
+
+test("--local=<why> logs the reason on the dispatch line", (t) => {
+	const f = fixture(t);
+	expectCode(dispatch(f, ['--local=rerun after "sandbox" void']), 0);
+	assert.match(only(f.ledger("golem")), / lane=local why="--local: rerun after sandbox void" /);
+});
+
 test("--local skips the sandbox planner even when it could select a request", (t) => {
 	const f = fixture(t);
 	f.fake(".dotfiles/scripts/sandbox/golem-request.mjs");
 	const env = { FAKE_PLAN: '{"lane":"sandbox","request":"unused.json"}' };
-	const r = dispatch(f, ["--local"], { env });
+	const r = dispatch(f, ["--local=test"], { env });
 	expectCode(r, 0);
-	assert.match(r.out, /lane: local -- --local/);
+	assert.match(r.out, /lane: local -- --local: test/);
 	assert.deepEqual(f.calls("golem-request.mjs"), []);
 });
 
@@ -203,7 +220,7 @@ test("an eligible dispatch uses the sandbox runner and records the sandbox lane"
 for (const text of ["anvil: command not found", "No API key found"]) {
 	test(`reports a golem startup error: ${text}`, (t) => {
 		const f = fixture(t);
-		const r = dispatch(f, ["--local"], { env: { FAKE_PANE_TEXT: text } });
+		const r = dispatch(f, ["--local=test"], { env: { FAKE_PANE_TEXT: text } });
 		expectCode(r, 1);
 		assert.match(r.err, /golem reported a startup error/);
 		assert.ok(r.err.includes(text), r.err);
@@ -214,7 +231,7 @@ for (const text of ["anvil: command not found", "No API key found"]) {
 
 test("-n prints a runner without opening a window or retaining the file", (t) => {
 	const f = fixture(t);
-	const r = dispatch(f, ["--local", "-n"]);
+	const r = dispatch(f, ["--local=test", "-n"]);
 	expectCode(r, 0);
 	assert.match(r.out, /dry-run: would open Rex window golem-test-task/);
 	assert.match(r.out, /--- runner ---\n#!\/usr\/bin\/env bash/);
@@ -228,7 +245,7 @@ test("-n prints a runner without opening a window or retaining the file", (t) =>
 test("-B @ opens the pinned map task and updates it without making sigil a gate", (t) => {
 	const f = fixture(t);
 	f.file(`dev/sigil/.rooms/pins/${ADDRESS}`, "project--branch\n");
-	const r = dispatch(f, ["--local", "-B", "@"], { env: { FAKE_CURL_EXIT: "7" } });
+	const r = dispatch(f, ["--local=test", "-B", "@"], { env: { FAKE_CURL_EXIT: "7" } });
 	expectCode(r, 0);
 	assert.match(r.err, /could not open map task/);
 	const run = runRunner(f, { FAKE_RESULT: JSON.stringify(GREEN) });

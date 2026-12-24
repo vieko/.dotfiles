@@ -44,7 +44,8 @@ time: `-S <stream>` on `summon-familiar.sh -W` and `summon-golem.sh`.
   makes it the default too. Give every golem a `--verify` gate: without
   one, or for a run the sandbox cannot take (private non-vercel repo,
   dirty checkout, `--effort`/`--link`), the golem runs here and the
-  script prints why. `--local` asks for the Mac on purpose. Spend needs no approval
+  script prints why. `--local=<why>` asks for the Mac on
+  purpose and must say why (a rerun after a void, no snapshot, ...). Spend needs no approval
   per dispatch or snapshot build: the budget is $10K a month for models
   and compute together, and a 4 vCPU / 8 GB sandbox costs about $0.70
   an hour at full CPU (gtm golems get 8 vCPU / 16 GB by default, about

@@ -35,11 +35,15 @@
 # review pipeline (PHYREXIA.md standing invariant).
 #
 # Usage:
-#   summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]
+#   summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local=<why>] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]
 #
 #   (default)  sandbox lane when the run fits it, else the Mac with a reason
 #   --sandbox  sandbox or nothing: refuse instead of falling back to the Mac
-#   --local    run on the Mac; skip the sandbox
+#   --local=<why>  run on the Mac; skip the sandbox. <why> is the real
+#              cause, logged as why="--local: <why>" in summons.log
+#              (e.g. "rerun after sandbox void", "sigil has no snapshot").
+#              A bare --local is refused: the trial in dotfiles#73 could
+#              not tell five of six Mac runs apart.
 #   ANVIL_SANDBOX_REQUEST=<file>  use a hand-written request instead of
 #              building one (the bake-off's way)
 #
@@ -97,11 +101,17 @@ set -euo pipefail
 # Long-form lane switches are removed before getopts. Only switches before
 # <name> count; anything after it is anvil's.
 sandbox_mode=auto
+local_why=""
 filtered_args=()
 lane_flags_done=0
 for arg in "$@"; do
     if [[ $lane_flags_done -eq 0 && "$arg" == "--sandbox" ]]; then sandbox_mode=require
-    elif [[ $lane_flags_done -eq 0 && "$arg" == "--local" ]]; then sandbox_mode=off
+    elif [[ $lane_flags_done -eq 0 && "$arg" == "--local" ]]; then
+        echo "error: --local needs a reason: --local=<why> (e.g. --local='rerun after sandbox void')" >&2; exit 2
+    elif [[ $lane_flags_done -eq 0 && "$arg" == --local=* ]]; then
+        sandbox_mode=off
+        local_why="$(tr -d '"\n' <<<"${arg#--local=}")"
+        [[ -n "${local_why// /}" ]] || { echo "error: --local= needs a reason after the '='" >&2; exit 2; }
     else
         [[ "$arg" == "--" ]] && lane_flags_done=1
         filtered_args+=("$arg")
@@ -148,7 +158,7 @@ done
 shift $((OPTIND - 1))
 
 [[ -z "$stream" || "$stream" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "error: -S takes lowercase words joined by hyphens: $stream" >&2; exit 2; }
-[[ $# -ge 2 ]] || { echo "usage: summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]" >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: summon-golem.sh [-m alias] [-r reason] [-e K=V]... [-n] [--sandbox|--local=<why>] [-R] [-k] [-B board] [-S stream] <name> <spec-or-prompt> [anvil args...]" >&2; exit 2; }
 
 alias_ok "$vessel" || { echo "error: unknown vessel alias: $vessel (anvil aliases: haiku|sol|sonnet|opus|fable|astra|luna|terra|glm)" >&2; exit 2; }
 
@@ -252,7 +262,7 @@ lane=local
 lane_reason=""
 req_dir=""
 if [[ $sandbox_mode == off ]]; then
-    lane_reason="--local"
+    lane_reason="--local: $local_why"
 elif [[ -n "$sandbox_request" ]]; then
     [[ $dry_run -eq 1 || -r "$sandbox_request" ]] || { echo "error: ANVIL_SANDBOX_REQUEST is not a readable request JSON: $sandbox_request" >&2; exit 2; }
     lane=sandbox
