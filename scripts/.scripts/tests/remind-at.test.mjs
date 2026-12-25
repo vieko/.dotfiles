@@ -26,7 +26,27 @@ if (args[0] === "--autostart=false") args.shift();
 const say = (o) => console.log(JSON.stringify(o));
 if (args[0] === "-C") { process.exit(0); }
 switch (args[0]) {
-  case "server": process.exit(process.env.FAKE_REX_DOWN ? 1 : 0);
+  case "server": {
+    // FAKE_REX_UP_AFTER: the server answers from that status call on.
+    const n = fs.readFileSync(process.env.FAKE_REX_LOG, "utf8").split("\\n").filter((l) => l.includes('"server"')).length;
+    process.exit(process.env.FAKE_REX_DOWN || n < Number(process.env.FAKE_REX_UP_AFTER ?? 0) ? 1 : 0);
+  }
+  case "block": {
+    // One pane: FAKE_REX_PANE is its foreground program, or unset when gone.
+    const fg = process.env.FAKE_REX_PANE;
+    if (!fg) process.exit(1);
+    if (args[1] === "inspect") say({ session_id: "session:old" });
+    else if (args.at(-1) === "process") say({ foreground: { name: fg, pid: 42 } });
+    else say(process.env.FAKE_REX_NO_PROMPT ? {} : { pwd: "file:///", owner: { pid: 42 } });
+    break;
+  }
+  case "send": break;
+  case "send-key": {
+    if (process.env.FAKE_REX_PI_FAILS) break;
+    const file = path.join(process.env.HOME, ".pi/agent/post/registry", process.env.FAKE_REX_ADDR + ".json");
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), pid: Number(process.env.FAKE_REX_PID) }));
+    break;
+  }
   case "ls": say({ sessions: process.env.FAKE_REX_PLACE ? [{ session_id: "session:live" }] : [] }); break;
   case "do": if (process.env.FAKE_REX_PLACE) console.log('"block:7 window:3"'); break;
   case "focus": break;
@@ -172,4 +192,90 @@ test("a live session gets focus in Rex; outside Rex the script says so", { skip 
 	assert.equal(outside.code, 2);
 	assert.match(outside.err, /old-session is live but not in a Rex terminal; switch to it by hand/);
 	assert.deepEqual(outside.news, []);
+});
+
+// Records the pane as the pane-record extension does.
+function paneRecord(h) {
+	const dir = join(h.dir, ".local/state/pi-halted/panes");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, h.sid), "block:old\n");
+}
+const sends = (r) => r.calls.filter((c) => c.includes("send"));
+
+test("--same-pane resumes in the recorded pane when its shell is at the prompt", { skip }, () => {
+	const h = home();
+	paneRecord(h);
+	const r = run(h, ["--open", h.addr, "my-label", "--same-pane"], { FAKE_REX_PANE: "bash" });
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.out.trim(), "[OK] resumed offline session old-session in its old pane");
+	assert.deepEqual(r.news, []);
+	assert.equal(sends(r).length, 1);
+	assert.deepEqual(sends(r)[0].slice(1, 6), ["send", "-s", "session:old", "-b", "block:old"]);
+	assert.ok(sends(r)[0].at(-1).startsWith(`cd ${h.cwd} && `));
+	assert.ok(sends(r)[0].at(-1).includes(`--session ${h.sessionFile}`));
+});
+
+for (const [what, env] of [
+	["is gone", {}],
+	["runs a program", { FAKE_REX_PANE: "nvim" }],
+	["never reaches its prompt", { FAKE_REX_PANE: "bash", FAKE_REX_NO_PROMPT: "1", REMIND_PANE_TRIES: "2" }],
+])
+	test(`--same-pane types nothing and opens a new Rex session when the pane ${what}`, { skip }, () => {
+		const h = home();
+		paneRecord(h);
+		const r = run(h, ["--open", h.addr, "my-label", "--same-pane"], env);
+		assert.equal(r.code, 0, r.err);
+		assert.equal(r.news.length, 1);
+		assert.deepEqual(sends(r), []);
+	});
+
+test("a pi that does not start in its old pane is not started a second time", { skip }, () => {
+	const h = home();
+	paneRecord(h);
+	const r = run(h, ["--open", h.addr, "--same-pane"], { FAKE_REX_PANE: "bash", FAKE_REX_PI_FAILS: "1", REMIND_PI_TRIES: "2" });
+	assert.equal(r.code, 2);
+	assert.deepEqual(r.news, []);
+});
+
+// pi-halted.sh --alert with every session picked. The stand-in osascript
+// answers the picker with the list it got, and logs each call.
+function alertRun(env) {
+	const h = home();
+	const boot = Math.floor(Date.now() / 1000) - 60;
+	const reg = join(h.dir, ".pi/agent/post/registry", `${h.addr}.json`);
+	writeFileSync(reg, JSON.stringify({ ...JSON.parse(readFileSync(reg, "utf8")), address: h.addr, lastSeen: (boot - 30) * 1000 }));
+	mkdirSync(join(h.dir, ".pi/agent/post/bin"), { recursive: true });
+	const noteLog = join(h.dir, "notes.log");
+	writeFileSync(join(h.dir, ".pi/agent/post/bin/pi-post"), `require("node:fs").appendFileSync(${JSON.stringify(noteLog)}, "note\\n");`);
+	const osaLog = join(h.dir, "osa.log");
+	writeFileSync(join(h.dir, "osascript"), `#!/bin/bash\ncat >/dev/null\nprintf '%s\\n' "$*" >> "${osaLog}"\nprintf '%s\\n' "$3"\n`);
+	chmodSync(join(h.dir, "osascript"), 0o755);
+	const log = join(h.dir, "rex.log");
+	const r = spawnSync("/bin/bash", [join(dirname(SCRIPT), "pi-halted.sh"), "--alert"], {
+		encoding: "utf8",
+		env: {
+			PATH: process.env.PATH, HOME: h.dir, OSTYPE: "darwin", NODE: process.execPath,
+			PI_HALTED_BOOT: String(boot), PI_HALTED_SHUTDOWN: String(boot - 30), PI_HALTED_DELAY: "0",
+			PI_HALTED_REMIND: SCRIPT, PI_HALTED_OSASCRIPT: join(h.dir, "osascript"),
+			REMIND_REX_BIN: join(h.dir, "rex"), FAKE_REX_LOG: log, FAKE_REX_ADDR: h.addr, FAKE_REX_PID: String(process.pid),
+			...env,
+		},
+	});
+	const read = (f) => (existsSync(f) ? readFileSync(f, "utf8") : "");
+	return { r, osa: read(osaLog), notes: read(noteLog), news: read(log).split("\n").filter((l) => l.includes('"new"')) };
+}
+
+test("pi-halted --alert waits for a Rex server that starts late", { skip }, () => {
+	const { r, osa, notes, news } = alertRun({ FAKE_REX_UP_AFTER: "3" });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(news.length, 1);
+	assert.equal(notes, "note\n");
+	assert.equal(osa.trim().split("\n").length, 1, "the picker only, no failure alert");
+});
+
+test("pi-halted --alert names the sessions when Rex never starts, and queues no note", { skip }, () => {
+	const { osa, notes, news } = alertRun({ FAKE_REX_DOWN: "1", REMIND_REX_TRIES: "1" });
+	assert.deepEqual(news, []);
+	assert.equal(notes, "");
+	assert.match(osa.trim().split("\n").slice(1).join("\n"), /^- 1 old-session/);
 });

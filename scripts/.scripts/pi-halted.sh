@@ -6,10 +6,12 @@
 #                                shutdown (default)
 #   pi-halted.sh --tsv           the same, tab-separated, for scripts
 #   pi-halted.sh --resume <addr|all> [...]
-#                                resume them: each opens in a Rex session,
-#                                as reminders do
+#                                resume them, each in the Rex pane it had, or
+#                                in a new Rex session when that pane is gone
+#                                or busy; opens Rex first if it is not running
 #   pi-halted.sh --alert         one alert listing them, with a choice of
-#                                which to resume; once per boot (login job)
+#                                which to resume; once per boot (login job).
+#                                A second alert names any that failed
 #   pi-halted.sh --install       install the login job (LaunchAgent)
 #   pi-halted.sh --uninstall     remove it
 #
@@ -38,7 +40,8 @@ set -uo pipefail
 REGISTRY="${PI_HALTED_REGISTRY:-$HOME/.pi/agent/post/registry}"
 SESSIONS="$HOME/.pi/agent/sessions"
 PIPOST="$HOME/.pi/agent/post/bin/pi-post"
-REMIND="$HOME/.scripts/remind-at.sh"
+REMIND="${PI_HALTED_REMIND:-$HOME/.scripts/remind-at.sh}"
+OSASCRIPT="${PI_HALTED_OSASCRIPT:-/usr/bin/osascript}"
 STATE_DIR="$HOME/.local/state/pi-halted"
 LOG="$HOME/scratch/logs/pi-halted.log"
 LABEL="dev.vieko.pi-halted"
@@ -54,7 +57,9 @@ export NODE
 die() { echo "error: $*" >&2; exit 2; }
 log() { mkdir -p "$(dirname "$LOG")"; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" >> "$LOG"; }
 
+# PI_HALTED_BOOT and PI_HALTED_SHUTDOWN: fixed times for the tests.
 boot_epoch() {
+  [[ -z "${PI_HALTED_BOOT:-}" ]] || { echo "$PI_HALTED_BOOT"; return; }
   if [[ "${OSTYPE:-}" == darwin* ]]; then /usr/sbin/sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+).*/\1/'
   else awk '/^btime/ {print $2}' /proc/stat; fi
 }
@@ -62,6 +67,7 @@ boot_epoch() {
 # Epoch of the last clean shutdown before this boot, or empty after a crash.
 # macOS `last reboot` lists "shutdown time  Thu Nov 12 06:52" (minute, no year).
 shutdown_epoch() {
+  [[ -z "${PI_HALTED_SHUTDOWN:-}" ]] || { echo "$PI_HALTED_SHUTDOWN"; return; }
   [[ "${OSTYPE:-}" == darwin* ]] || return 0
   local line ep boot
   line=$(last reboot 2>/dev/null | awk '/^shutdown time/ {print $3, $4, $5, $6; exit}')
@@ -148,8 +154,16 @@ resume_one() {
   printf '%s' "$(note_for "$seen")" | "$NODE" "$PIPOST" send --to "$addr" --from "pi-halted" >/dev/null 2>&1 || true
   label=$(printf '%s' "$name" | tr -c 'A-Za-z0-9-' '-' | tr 'A-Z' 'a-z' | sed -E 's/^-+//; s/-+$//' | cut -c1-40)
   [[ "$label" =~ ^[a-z0-9] ]] || label="halted-${addr#s-}"
-  if out=$(/bin/bash "$REMIND" --open "$addr" "$label" 2>&1); then log "resume $addr: $out"; echo "[OK] $name: ${out#\[OK\] }"
+  if out=$(/bin/bash "$REMIND" --open "$addr" "$label" --same-pane 2>&1 </dev/null); then log "resume $addr: $out"; echo "[OK] $name: ${out#\[OK\] }"
   else log "resume $addr failed: $out"; echo "[ERROR] $name: $out"; return 1; fi
+}
+
+# Before any note is queued: without Rex every resume fails, and a retry
+# would queue each note again.
+start_rex() {
+  local out
+  out=$(/bin/bash "$REMIND" --start-rex 2>&1) && return 0
+  log "no resume: $out"; echo "[ERROR] $out"; return 1
 }
 
 cmd_resume() {
@@ -157,6 +171,7 @@ cmd_resume() {
   local rows want=" $* " rc=0 n=0
   rows=$(list_tsv)
   [[ -n "$rows" ]] || { echo "No halted sessions."; return 0; }
+  start_rex || return 1
   while IFS=$'\t' read -r addr name cwd state ctx seen prompt; do
     [[ "$want" == *" all "* || "$want" == *" $addr "* ]] || continue
     n=$((n + 1)); resume_one "$addr" "$name" "$seen" || rc=1
@@ -169,21 +184,30 @@ cmd_resume() {
 # function, not inline: bash 3.2 (launchd's /bin/bash) cannot parse a
 # heredoc inside $( ).
 pick_sessions() {
-  /usr/bin/osascript - "$1" "$2" <<'OSA'
+  "$OSASCRIPT" - "$1" "$2" <<'OSA'
 on run argv
   set n to item 1 of argv
   set AppleScript's text item delimiters to linefeed
   set itemsList to text items of (item 2 of argv)
-  set r to choose from list itemsList with title "pi: " & n & " sessions stopped by the restart" with prompt "Pick the sessions to resume. Each opens in a new Rex session, rereads its whole context (about $1 per 100K), and starts with a two-line status." OK button name "Resume" cancel button name "Later" with multiple selections allowed
+  set r to choose from list itemsList with title "pi: " & n & " sessions stopped by the restart" with prompt "Pick the sessions to resume. Each opens in its old Rex pane, rereads its whole context (about $1 per 100K), and starts with a two-line status." OK button name "Resume" cancel button name "Later" with multiple selections allowed
   if r is false then return ""
   return r as text
 end run
 OSA
 }
 
+# Says which picked sessions did not come back. Args: count, names.
+alert_failed() {
+  "$OSASCRIPT" - "$1" "$2" <<'OSA' >/dev/null 2>&1
+on run argv
+  display alert "pi: " & (item 1 of argv) & " sessions did not resume" message (item 2 of argv) & linefeed & linefeed & "To try again, run: pi-halted.sh" & linefeed & "Reasons: ~/scratch/logs/pi-halted.log" buttons {"OK"} giving up after 21600
+end run
+OSA
+}
+
 # Runs at login. Waits for the desktop and Rex to settle, alerts once per boot.
 cmd_alert() {
-  local boot rows n items picked addr name seen
+  local boot rows n items picked addr name seen failed="" nfailed=0 up=1
   boot=$(boot_epoch)
   mkdir -p "$STATE_DIR"
   [[ -f "$STATE_DIR/alerted-$boot" ]] && exit 0
@@ -198,10 +222,14 @@ cmd_alert() {
   items=$(awk -F'\t' '{ printf "%s | %s, %sK | %s\n", $2, $4, $5, substr($7, 1, 50) }' <<<"$rows")
   picked=$(pick_sessions "$n" "$items") || picked=""
   [[ -n "$picked" ]] || { log "boot $boot: user chose Later"; exit 0; }
+  find "$STATE_DIR/panes" -type f -mtime +90 -delete 2>/dev/null
+  start_rex >/dev/null || up=0
   while IFS=$'\t' read -r addr name _ _ _ seen _; do
     [[ "$picked" == *"$name | "* ]] || continue
-    resume_one "$addr" "$name" "$seen" >/dev/null 2>&1 || true
+    (( up )) && resume_one "$addr" "$name" "$seen" >/dev/null 2>&1 </dev/null && continue
+    nfailed=$((nfailed + 1)) failed+="$name"$'\n'
   done <<<"$rows"
+  (( nfailed == 0 )) || alert_failed "$nfailed" "$failed" || true
 }
 
 cmd_install() {

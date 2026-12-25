@@ -11,8 +11,12 @@
 #   remind-at.sh --done <slug>       close an open reminder
 #   remind-at.sh --now <slug>        fire a pending reminder now, as at its time
 #   remind-at.sh --cancel <slug>     remove a pending or open reminder
-#   remind-at.sh --open <address> [label]  focus or resume any pi session the
-#                                    way Resume does (used by pi-halted.sh)
+#   remind-at.sh --open <address> [label] [--same-pane]  focus or resume any
+#                                    pi session the way Resume does (used by
+#                                    pi-halted.sh). --same-pane: in the pane it
+#                                    last ran in, when that is an idle shell
+#   remind-at.sh --start-rex         open Rex if it is not running and wait for
+#                                    its server
 #
 #   <slug>   lowercase id, e.g. gtmeng-3924-flip (label dev.vieko.reminder.<slug>)
 #   --title  alert title, max 60 chars: what this is about
@@ -69,6 +73,7 @@ AGENTS_DIR="$HOME/Library/LaunchAgents"
 LOG="$HOME/scratch/logs/reminders.log"
 PIPOST="$HOME/.pi/agent/post/bin/pi-post"
 REGISTRY="$HOME/.pi/agent/post/registry"
+PANES_DIR="$HOME/.local/state/pi-halted/panes"
 PI_BIN="$HOME/.pi/agent/bin/pi"
 # REMIND_REX_BIN: a stand-in rex for the tests.
 REX_BIN="${REMIND_REX_BIN:-$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex}"
@@ -128,6 +133,62 @@ JS
 # Rex: never --autostart from here, a probe must not start a server.
 rex() { "$REX_BIN" --autostart=false "$@"; }
 rex_up() { [[ -x "$REX_BIN" ]] && rex server status >/dev/null 2>&1; }
+
+# Opens the Rex app when no server runs, and waits for the server: the app
+# starts it. At login the app may be closed or still starting (2026-12-25: 25
+# resumes failed 40 s before the server was up).
+start_rex() {
+  local i
+  rex_up && return 0
+  # A stand-in rex (tests) must not start the real app.
+  [[ -n "${REMIND_REX_BIN:-}" ]] || /usr/bin/open -b "$REX_APP_ID" || true
+  for (( i = 0; i < ${REMIND_REX_TRIES:-120}; i++ )); do
+    sleep 1
+    rex_up && return 0
+  done
+  return 1
+}
+
+# Prints a dotted field of the JSON on stdin, or nothing.
+json_field() {
+  "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const v=process.argv[1].split(".").reduce((o,k)=>o?.[k],JSON.parse(d));if(v!=null)console.log(v)}catch{}})' "$1"
+}
+
+# Prints "<session id> <block id>" of the pane a pi session last ran in (the
+# pane-record extension writes it), once a shell waits at its prompt there.
+# Right after a reboot the shell is still in its startup files, and typed text
+# could go to them; the prompt has come when the shell itself has reported its
+# directory. Exit 1 when the pane is gone, busy, or not ready in time.
+idle_pane_of() {
+  local block sess fg pid i
+  block=$(cat "$PANES_DIR/$1" 2>/dev/null) && [[ "$block" == block:* ]] || return 1
+  sess=$(rex block inspect "$block" --json 2>/dev/null | json_field session_id)
+  [[ "$sess" == session:* ]] || return 1
+  for (( i = 0; i < ${REMIND_PANE_TRIES:-30}; i++ )); do
+    (( i == 0 )) || sleep 1
+    fg=$(rex block call -s "$sess" -b "$block" process 2>/dev/null) || return 1
+    [[ "$(json_field foreground.name <<<"$fg")" =~ ^-?(bash|zsh|fish|sh)$ ]] || return 1
+    pid=$(json_field foreground.pid <<<"$fg")
+    [[ -n "$pid" && "$(rex block call -s "$sess" -b "$block" pwd 2>/dev/null | json_field owner.pid)" == "$pid" ]] || continue
+    echo "$sess $block"
+    return 0
+  done
+  return 1
+}
+
+# Types the resume command into an idle pane and waits until pi is up.
+# Args: session, block, cwd, address, pi args...
+type_pi_rex() {
+  local sess=$1 block=$2 cwd=$3 waddr=$4 i
+  shift 4
+  rex send -s "$sess" -b "$block" "cd $(printf '%q' "$cwd") && $(printf '%q ' "$PI_BIN" "$@")" >/dev/null 2>&1 &&
+    rex send-key -s "$sess" -b "$block" enter >/dev/null 2>&1 || return 1
+  for (( i = 0; i < ${REMIND_PI_TRIES:-40}; i++ )); do
+    sleep 0.5
+    reg_live_pid "$waddr" >/dev/null && return 0
+  done
+  return 1
+}
 
 # Prints "<session id> <block id>" of the Rex terminal that runs the given
 # pid: the block whose login process is an ancestor of it. (A pi's own env
@@ -318,8 +379,9 @@ open_for() {
 # live, resumes it in a new Rex session when it is offline, and starts a new
 # session with the brief when there is nothing to resume. Exit 0 only when
 # pi is running; otherwise prints the reason and a manual command.
+# With --same-pane, an offline session goes back to its own idle pane.
 resume_session() {
-  local addr=$1 slug=${2:-} sid cwd name pid file wname brief rsess rblock rwindow
+  local addr=$1 slug=${2:-} same_pane=${3:-} sid cwd name pid file wname brief rsess rblock rwindow
   if [[ -f "$REGISTRY/$addr.json" ]]; then
     sid=$(reg_field "$addr" sessionId) cwd=$(reg_field "$addr" cwd)
     name=$(reg_field "$addr" name || echo "$addr") pid=$(reg_live_pid "$addr" || true)
@@ -341,6 +403,14 @@ resume_session() {
   # Ephemeral sessions register with pi-post but never write a file.
   [[ -n "$sid" ]] && file=$(find "$HOME/.pi/agent/sessions" -name "*_$sid.jsonl" -print -quit 2>/dev/null)
   rex_up || { echo "no Rex server; run: cd $cwd && pi --session $sid"; return 1; }
+  if [[ -n "${file:-}" && -n "$same_pane" ]] && read -r rsess rblock < <(idle_pane_of "$sid"); then
+    # No new session when pi does not start here: it may only be slow, and
+    # two pi processes on one session file corrupt it.
+    type_pi_rex "$rsess" "$rblock" "$cwd" "$addr" --session "$file" ||
+      { echo "pi did not start in its old pane; run: cd $cwd && pi --session $sid"; return 1; }
+    echo "resumed offline session $name in its old pane"
+    return 0
+  fi
   if [[ -n "${file:-}" ]]; then
     rsess=$(open_pi_rex "$cwd" "$wname" "$addr" --session "$file") ||
       { echo "pi did not start in Rex session $wname; run: cd $cwd && pi --session $sid"; return 1; }
@@ -510,10 +580,17 @@ case "${1:-}" in
     cmd_resume "$2" "${3:-}"; exit 0 ;;
   --fire) valid_slug "${2:?}"; cmd_fire "$2"; exit 0 ;;
   --now) valid_slug "${2:?usage: remind-at.sh --now <slug>}"; cmd_now "$2"; exit 0 ;;
-  --open) [[ "${2:-}" =~ ^s-[0-9a-f]{12}$ ]] || die "usage: remind-at.sh --open <s-address> [label]"
-    [[ -z "${3:-}" ]] || valid_slug "$3"
-    out=$(resume_session "$2" "${3:-}") || die "$out"
+  --open) usage="usage: remind-at.sh --open <s-address> [label] [--same-pane]"
+    [[ "${2:-}" =~ ^s-[0-9a-f]{12}$ ]] || die "$usage"
+    addr=$2 label="" same_pane=""; shift 2
+    for arg in "$@"; do
+      if [[ "$arg" == --same-pane ]]; then same_pane=1
+      elif [[ -z "$label" ]]; then valid_slug "$arg"; label=$arg
+      else die "$usage"; fi
+    done
+    out=$(resume_session "$addr" "$label" "$same_pane") || die "$out"
     echo "[OK] $out"; exit 0 ;;
+  --start-rex) start_rex || die "the Rex server did not start"; exit 0 ;;
 esac
 
 to="" title="" ask=""
