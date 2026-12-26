@@ -263,6 +263,10 @@ summon:
   window, `--json` results, `-v --reasoning`, and a pi-post completion
   ping on every exit path (silence means still running).
 
+A local familiar that stops without a report gets one reminder from
+pi-post. If it stops again, or its run fails, the Summoner gets an automatic
+notice and Sigil shows it as stalled. `-R` turns this off.
+
 Both fail loudly on a misbinding or a missing report-back address (`-R`
 opts out on purpose).
 

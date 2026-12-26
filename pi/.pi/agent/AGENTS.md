@@ -211,7 +211,8 @@ Sequence:
    is not CLEAN, squash-merges (never `--delete-branch`: gh 2.99+ also
    removes the head branch's worktree), confirms `MERGED`, names the linked
    Linear issue (it does not check it), then removes the worktree unless a
-   process runs there or it is dirty, deletes the local branch, and
+   process runs there, it is dirty, or it has ignored files that may be
+   yours (it lists them; check them before `--discard-ignored`), deletes the local branch, and
    deletes the remote one unless a stacked PR uses it as its base.
    Exit 3 means merged with cleanup left; the output says what.
 3. Close the loop: confirm the linked Linear issue through the Linear

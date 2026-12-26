@@ -40,7 +40,7 @@ const { execFileSync } = await import("node:child_process");
 const name = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 const env = Object.fromEntries([
-	"PI_COUNSEL", "PI_APPROVAL_INBOX", "SIGIL_ROLE", "SIGIL_ROOM", "PI_POST_PARENT",
+	"PI_COUNSEL", "PI_APPROVAL_INBOX", "SIGIL_ROLE", "SIGIL_ROOM", "PI_POST_PARENT", "PI_POST_EXPECT_REPORT",
 	"TEST_TOKEN", "TEST_LABEL", "ANVIL_SUMMONER_ADDRESS", "TEST_LANE",
 ].filter((key) => key in process.env).map((key) => [key, process.env[key]]));
 const stdin = fs.readFileSync(0, "utf8");
