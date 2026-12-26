@@ -9,7 +9,7 @@
 #                slack-pr-mark, familiar-remote and remind-at unit tests
 #                (remind-at: macOS only, skipped elsewhere);
 #                every summon-mutants.mjs entry still matches its script
-#                (the full mutation run stays manual: it takes minutes);
+#                (the full run takes minutes: summon-mutants.yml);
 #                verbs.json in sync with the Claude settings.base.json;
 #                every sh and bash script passes shellcheck -S warning
 #                (skipped when shellcheck is not installed, but not in CI)

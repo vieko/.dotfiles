@@ -11,9 +11,10 @@
 // Not part of .githooks/checks.sh: it runs each test file once per mutant
 // (about four minutes on PHYREXIA, several at a time; the tests are
 // synchronous, so a run cannot stop at its first failure).
-// After a change to a summon script, run it by hand. A mutant whose `find`
-// text is gone is stale and needs a new `find`; --stale looks only for those,
-// runs no tests, and is a step in checks.sh.
+// .github/workflows/summon-mutants.yml runs it on a PR that changes a summon
+// script or its tests. A mutant whose `find` text is gone is stale and needs
+// a new `find`; --stale looks only for those, runs no tests, and is a step
+// in checks.sh.
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -161,11 +162,15 @@ function runTest(file, scriptsDir) {
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (out += d));
 		// Several suites run at once, so a slow one gets more than the limit
-		// before it is stopped; a stopped suite counts as a failure.
-		const timer = setTimeout(() => child.kill("SIGKILL"), SUITE_LIMIT_MS * 4);
+		// before it is stopped. A stopped suite proves nothing about a mutant.
+		let timedOut = false;
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGKILL");
+		}, SUITE_LIMIT_MS * 4);
 		child.on("close", (code) => {
 			clearTimeout(timer);
-			done({ ok: code === 0, ms: Date.now() - started, out });
+			done({ ok: code === 0, timedOut, ms: Date.now() - started, out });
 		});
 	});
 }
@@ -219,6 +224,11 @@ if (!problems.length) {
 		writeFileSync(join(dir, m.file), src.replace(m.find, () => m.put));
 		const r = await runTest(m.file, dir);
 		rmSync(dir, { recursive: true, force: true });
+		if (r.timedOut) {
+			problems.push(`no result: ${m.id} (${TEST_OF[m.file]} was stopped after ${Math.round(r.ms / 1000)} s)`);
+			note(`TIMEOUT  ${m.id}`);
+			return;
+		}
 		if (r.ok) problems.push(`survived: ${m.id} (${TEST_OF[m.file]} still passes). Rule not tested: ${m.why}`);
 		note(`${r.ok ? "SURVIVED" : "killed  "} ${m.id} (${Math.round(r.ms / 1000)} s)`);
 	}), WORKERS);
