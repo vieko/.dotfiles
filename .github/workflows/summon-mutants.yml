@@ -1,0 +1,33 @@
+# The full mutation run for the summon scripts: each rule they must keep is
+# broken once, and their tests must notice. It takes minutes, so it runs only
+# when the result can change; checks.yml runs the quick --stale part always.
+name: summon-mutants
+
+on:
+  pull_request:
+    paths:
+      - scripts/.scripts/summon-*.sh
+      - scripts/.scripts/tests/summon-*
+      - .github/workflows/summon-mutants.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: summon-mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  summon-mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Break each rule once
+        run: node scripts/.scripts/tests/summon-mutants.mjs
