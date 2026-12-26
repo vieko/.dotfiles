@@ -2,7 +2,7 @@
 // GitHub is touched. Run: node --test scripts/.scripts/tests/pr-merge.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -54,7 +54,7 @@ test("run from inside the PR's worktree: removes it and finishes the cleanup", (
 /** A repo whose main branch ignores local.db, data/ and dist/, checked out in the worktree too. */
 function ignoring() {
 	const r = repo();
-	writeFileSync(join(r.main, ".gitignore"), "local.db\ndata/\ndist/\n");
+	writeFileSync(join(r.main, ".gitignore"), "local.db\ndata/\ndist/\nold/\nnode_modules\n");
 	r.git("add", ".gitignore");
 	r.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "ignore");
 	execFileSync("git", ["merge", "-q", "--ff-only", "main"], { cwd: r.wt, stdio: "pipe" });
@@ -88,6 +88,10 @@ test("build output and files identical to the main checkout's do not keep the wo
 	}
 	mkdirSync(join(wt, "dist"));
 	writeFileSync(join(wt, "dist", "out.js"), "built");
+	// An ignored folder with only build output in it, and a linked one.
+	mkdirSync(join(wt, "old", "node_modules"), { recursive: true });
+	writeFileSync(join(wt, "old", "node_modules", "x.js"), "dep");
+	symlinkSync(join(main, "data"), join(wt, "node_modules"));
 	const r = run();
 	assert.equal(r.status, 0, r.stdout + r.stderr);
 	assert.equal(existsSync(wt), false);

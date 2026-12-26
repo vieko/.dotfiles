@@ -156,13 +156,19 @@ fi
 # Ignored files in worktree $1 that git would delete and that are neither
 # known build output nor identical to the same path in main checkout $2.
 ownIgnoredFiles() {
-  local f name
+  local f d dirs files prune=() skip=()
+  dirs="node_modules .next dist build out .output .turbo .swc .cache coverage __pycache__ .venv .eve .well-known generated"
+  files="*.tsbuildinfo next-env.d.ts .DS_Store .eslintcache *.ttf *.woff *.woff2"
+  set -f
+  for d in $dirs; do prune+=(-o -name "$d"); done
+  for d in $files; do skip+=(! -name "$d"); done
+  set +f
   while IFS= read -r -d '' f; do
-    name=${f%/}; name=${name##*/}
-    case "/$f" in
-      */node_modules/*|*/.next/*|*/dist/*|*/build/*|*/out/*|*/.output/*|*/.turbo/*|*/.swc/*|*/.cache/*|*/coverage/*|*/__pycache__/*|*/.venv/*|*/.eve/*|*/.well-known/*|*/generated/*) continue ;;
-    esac
-    case "$name" in *.tsbuildinfo|next-env.d.ts|.DS_Store|.eslintcache|*.ttf|*.woff|*.woff2) continue ;; esac
+    # git names a folder that is ignored in full, not what is in it, so look
+    # inside: a leftover package folder may hold only node_modules. A path
+    # below a build folder is output whatever its name.
+    for d in $dirs; do [[ "/$f/" == */"$d"/* ]] && continue 2; done
+    [[ -n "$(find "$1/${f%/}" \( -false "${prune[@]}" \) -prune -o ! -type d "${skip[@]}" -print -quit 2>/dev/null)" ]] || continue
     # diff reads both sides, links followed, and compares directories in full.
     diff -rq "$1/$f" "$2/$f" >/dev/null 2>&1 && continue
     printf '%s\n' "$f"
