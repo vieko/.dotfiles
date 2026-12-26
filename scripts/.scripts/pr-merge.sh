@@ -5,13 +5,15 @@
 # AGENTS.md ("PR announcements"), as one command.
 #
 # Usage:
-#   pr-merge.sh <pr> [--dry-run] [--allow-unstable] [--keep-branch]
+#   pr-merge.sh <pr> [--dry-run] [--allow-unstable] [--keep-branch] [--discard-ignored]
 #
 #   Run it inside the repo (main checkout or any worktree of it).
 #   --dry-run         print what it would do; change nothing.
 #   --allow-unstable  merge when GitHub reports UNSTABLE (required checks
 #                     pass, a non-required one failed). Default: refuse.
 #   --keep-branch     merge only; leave worktree and branches alone.
+#   --discard-ignored delete the worktree's ignored files too (see Cleanup
+#                     safety). Use it after you looked at the files listed.
 #   --no-linear       accepted for old callers; does nothing.
 #
 # It never bypasses anything: no --admin, no force. A PR that is not CLEAN
@@ -40,8 +42,10 @@
 # failure there (expired token, no one-liner) is a warning and does not
 # change the exit code. PR_MERGE_SLACK=0 skips it.
 
-# Cleanup safety: a worktree stays when a process has its cwd in it (lsof) or
-# it has uncommitted changes. The remote branch stays when an open PR uses it
+# Cleanup safety: a worktree stays when a process has its cwd in it (lsof),
+# it has uncommitted changes, or it has ignored files that may be yours (a
+# local database, an edited env file): git deletes those without a word. Known
+# build output and files identical to the main checkout's do not count. The remote branch stays when an open PR uses it
 # as its base (a stacked PR) or the PR comes from a fork. `gh pr merge
 # --delete-branch` is not used: since gh 2.99 it also removes the head
 # branch's worktree, even when a job runs from it.
@@ -53,14 +57,15 @@ set -uo pipefail
 
 die() { echo "error: $*" >&2; exit 2; }
 
-pr="" allow_unstable=0 keep_branch=0 dry=0
+pr="" allow_unstable=0 keep_branch=0 dry=0 discard_ignored=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry=1 ;;
     --allow-unstable) allow_unstable=1 ;;
     --keep-branch) keep_branch=1 ;;
+    --discard-ignored) discard_ignored=1 ;;
     --no-linear) ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     -*) die "unknown flag $1" ;;
     *) [[ -z "$pr" ]] || die "one PR at a time"; pr=${1#\#} ;;
   esac
@@ -148,6 +153,22 @@ fi
 
 (( keep_branch )) && exit 0
 
+# Ignored files in worktree $1 that git would delete and that are neither
+# known build output nor identical to the same path in main checkout $2.
+ownIgnoredFiles() {
+  local f name
+  while IFS= read -r -d '' f; do
+    name=${f%/}; name=${name##*/}
+    case "/$f" in
+      */node_modules/*|*/.next/*|*/dist/*|*/build/*|*/out/*|*/.output/*|*/.turbo/*|*/.swc/*|*/.cache/*|*/coverage/*|*/__pycache__/*|*/.venv/*|*/.eve/*|*/.well-known/*|*/generated/*) continue ;;
+    esac
+    case "$name" in *.tsbuildinfo|next-env.d.ts|.DS_Store|.eslintcache|*.ttf|*.woff|*.woff2) continue ;; esac
+    # diff reads both sides, links followed, and compares directories in full.
+    diff -rq "$1/$f" "$2/$f" >/dev/null 2>&1 && continue
+    printf '%s\n' "$f"
+  done < <(git -C "$1" ls-files -z --others --ignored --exclude-standard --directory)
+}
+
 left=0
 # Worktree of the head branch, if any.
 wt=$(git worktree list --porcelain | awk -v b="refs/heads/$head" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p}')
@@ -162,6 +183,12 @@ if [[ -n "$wt" && "$wt" != "$main_wt" ]]; then
   esac
   if lsof -d cwd 2>/dev/null | awk -v w="$wt" -v a="$$" -v b="$PPID" '$2 != a && $2 != b && (substr($0, length($0) - length(w) + 1) == w || index($0, w "/"))' | grep -q .; then echo "[WARN] worktree $wt: a process has its cwd there; left it"; left=1
   elif [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then echo "[WARN] worktree $wt has uncommitted changes; left it"; left=1
+  elif (( !discard_ignored )) && own=$(ownIgnoredFiles "$wt" "$main_wt") && [[ -n "$own" ]]; then
+    echo "[WARN] worktree $wt has ignored files that removal would delete; left it:"
+    head -20 <<<"$own" | sed 's/^/  /'
+    (( $(wc -l <<<"$own") > 20 )) && echo "  ... and more"
+    echo "  Keep what matters (ask the user when unsure), then rerun with --discard-ignored."
+    left=1
   elif (( dry )); then echo "[DRY] would remove worktree $wt"
   elif git worktree remove "$wt" 2>/dev/null || git worktree remove --force "$wt" 2>/dev/null; then echo "[OK] removed worktree $wt"
   else echo "[WARN] could not remove worktree $wt"; left=1; fi

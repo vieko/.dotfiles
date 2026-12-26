@@ -170,6 +170,10 @@ role_env="SIGIL_ROLE=familiar"
 # it. A pi-post without #9 ignores it.
 parent_env=""
 [[ "${PI_SESSION_ADDRESS:-}" =~ ^s-[0-9a-f]{12}$ ]] && parent_env="PI_POST_PARENT=$PI_SESSION_ADDRESS"
+# The worker owes this session a report, unless -R: pi-post reminds it once if
+# it stops without one, then tells this session. Also read once and deleted.
+report_env=""
+[[ -n "$parent_env" && $no_report -eq 0 ]] && report_env="PI_POST_EXPECT_REPORT=1"
 
 # sigil#51 roles, set here and never guessed: the construct reads SIGIL_ROLE,
 # and the summoner gets a role file under its pi-post address, which sigil
@@ -328,7 +332,7 @@ if [[ $print_mode -eq 1 ]]; then
     # starts. The brief slug keeps same-second parallel dispatches apart.
     brief_slug="$(basename "$brief_abs" .md)"
     log="$LOG_DIR/familiar-$(date +%Y%m%d-%H%M%S)-${brief_slug}-${vessel//[\/:]/-}.log"
-    cmd=(env ${counsel_env:+"$counsel_env"} ${inbox_env:+"$inbox_env"} ${board_env:+"$board_env"} "$role_env" ${parent_env:+"$parent_env"} pi -p --name "$session_name" --provider "$PROVIDER" --model "$model" "$prompt")
+    cmd=(env ${counsel_env:+"$counsel_env"} ${inbox_env:+"$inbox_env"} ${board_env:+"$board_env"} "$role_env" ${parent_env:+"$parent_env"} ${report_env:+"$report_env"} pi -p --name "$session_name" --provider "$PROVIDER" --model "$model" "$prompt")
     if [[ $dry_run -eq 1 ]]; then
         echo "dry-run (print mode):"
         printf '  '; printf '%q ' "${cmd[@]}"; printf '\n  log: %s\n' "$log"
@@ -362,7 +366,7 @@ else
     term="$HOME/.scripts/construct-term.sh"
     "$term" backend >/dev/null 2>&1 \
         || { echo "error: pane/window mode requires a Rex terminal (use -P for in-band)" >&2; exit 1; }
-    pi_cmd="${counsel_env:+$counsel_env }${inbox_env:+$inbox_env }${board_env:+$board_env }$role_env ${parent_env:+$parent_env }pi --name $session_name --provider \"$PROVIDER\" --model \"$model\" \"$prompt\""
+    pi_cmd="${counsel_env:+$counsel_env }${inbox_env:+$inbox_env }${board_env:+$board_env }$role_env ${parent_env:+$parent_env }${report_env:+$report_env }pi --name $session_name --provider \"$PROVIDER\" --model \"$model\" \"$prompt\""
     if [[ $dry_run -eq 1 ]]; then
         if [[ -n "$window_name" ]]; then
             echo "dry-run (window mode, Rex): new window $window_name${stream:+ in session $stream}, then type:"

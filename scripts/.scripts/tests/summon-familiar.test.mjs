@@ -58,7 +58,7 @@ for (const { mode, flags } of MODES) {
 		assert.deepEqual(pi.args.slice(0, -1), head);
 		assert.match(pi.args.at(-1), /^Triage the task\. MANDATORY REPORT-BACK:/);
 		assert.ok(pi.args.at(-1).includes(`send_message tool to ${ADDRESS} (your summoner)`));
-		assert.deepEqual(pi.env, { PI_COUNSEL: "off", SIGIL_ROLE: "familiar", PI_POST_PARENT: ADDRESS });
+		assert.deepEqual(pi.env, { PI_COUNSEL: "off", SIGIL_ROLE: "familiar", PI_POST_PARENT: ADDRESS, PI_POST_EXPECT_REPORT: "1" });
 		const line = only(f.ledger("familiar"));
 		for (const field of ["vessel=sonnet", `model=${MODEL}`, `mode=${mode}`]) assert.ok(line.split(" ").includes(field), line);
 	});
@@ -75,6 +75,14 @@ for (const { mode, flags } of MODES) {
 		assert.doesNotMatch(pi.args.at(-1), /MANDATORY REPORT-BACK|legacy-session/);
 	});
 }
+
+test("-R binds the parent but expects no report", (t) => {
+	const f = fixture(t);
+	expectCode(dispatch(f, ["-P", "-R"], { prompt: ["Triage the task."] }), 0);
+	const { env } = worker(f, "print");
+	assert.equal(env.PI_POST_PARENT, ADDRESS);
+	assert.equal(env.PI_POST_EXPECT_REPORT, undefined);
+});
 
 test("an unknown alias is rejected without creating a worker", (t) => {
 	const f = fixture(t);
