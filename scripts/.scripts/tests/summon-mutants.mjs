@@ -4,15 +4,16 @@
 // pass on the real scripts and fail on every mutant: a test that passes on
 // a mutant does not check that rule.
 //
-// Run: node scripts/.scripts/tests/summon-mutants.mjs [--only <id>]
+// Run: node scripts/.scripts/tests/summon-mutants.mjs [--only <id> | --stale]
 //
 // The tests take the scripts from $SUMMON_SCRIPTS_DIR (default: the parent
 // of this directory), so a mutated copy can stand in for the real ones.
 // Not part of .githooks/checks.sh: it runs each test file once per mutant
 // (about four minutes on PHYREXIA, several at a time; the tests are
 // synchronous, so a run cannot stop at its first failure).
-// After a change to a summon script, run it by hand; a mutant whose `find`
-// text is gone is reported as stale and needs a new `find`.
+// After a change to a summon script, run it by hand. A mutant whose `find`
+// text is gone is stale and needs a new `find`; --stale looks only for those,
+// runs no tests, and is a step in checks.sh.
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -72,8 +73,12 @@ const MUTANTS = [
 		put: `grep -qE "this-text-never-matches"` },
 	{ id: "golem-no-report-still-pings", file: GOLEM,
 		why: "-R makes a runner that sends no ping",
-		find: `        printf '\\nping() { :; }  # -R: report-back deliberately disabled at summon time\\n'`,
-		put: `        printf '\\nping() { echo pinged | pi-post send --to nobody; }\\n'` },
+		find: `ping() { [[ "$1" != 0 ]] || REPORTED=1; }\\n'`,
+		put: `ping() { echo pinged | pi-post send --to nobody; [[ "$1" != 0 ]] || REPORTED=1; }\\n'` },
+	{ id: "golem-no-report-red-closes", file: GOLEM,
+		why: "with -R only a green run closes its window, since nobody is told of a red one",
+		find: `ping() { [[ "$1" != 0 ]] || REPORTED=1; }\\n'`,
+		put: `ping() { REPORTED=1; }\\n'` },
 	// --- summon-familiar.sh ---
 	{ id: "familiar-print-no-provider", file: FAMILIAR,
 		why: "pi always gets --provider vercel-ai-gateway (header rule 1), print mode",
@@ -132,6 +137,18 @@ const MUTANTS = [
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const problems = [];
 const note = (line) => console.log(line);
+
+function staleReason(m) {
+	const count = readFileSync(join(SCRIPTS_DIR, m.file), "utf8").split(m.find).length - 1;
+	return count === 1 ? null : `stale mutant ${m.id}: its find text is in ${m.file} ${count} times, expected once`;
+}
+
+if (process.argv.includes("--stale")) {
+	const stale = MUTANTS.map(staleReason).filter(Boolean);
+	for (const line of stale) console.error(line);
+	if (!stale.length) note(`${MUTANTS.length} mutants match their script`);
+	process.exit(stale.length ? 1 : 0);
+}
 
 function runTest(file, scriptsDir) {
 	const env = { ...process.env };
@@ -192,13 +209,13 @@ for (const t of Object.values(TEST_OF)) if (!checks.includes(t)) problems.push(`
 // 3. Every mutant fails its test file.
 if (!problems.length) {
 	await pool(MUTANTS.filter((m) => !only || m.id === only).map((m) => async () => {
-		const dir = copyOfScripts();
-		const src = readFileSync(join(dir, m.file), "utf8");
-		if (src.split(m.find).length !== 2) {
-			problems.push(`stale mutant ${m.id}: its find text is in ${m.file} ${src.split(m.find).length - 1} times, expected once`);
-			rmSync(dir, { recursive: true, force: true });
+		const stale = staleReason(m);
+		if (stale) {
+			problems.push(stale);
 			return;
 		}
+		const dir = copyOfScripts();
+		const src = readFileSync(join(dir, m.file), "utf8");
 		writeFileSync(join(dir, m.file), src.replace(m.find, () => m.put));
 		const r = await runTest(m.file, dir);
 		rmSync(dir, { recursive: true, force: true });

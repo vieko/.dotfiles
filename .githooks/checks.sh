@@ -8,6 +8,8 @@
 #                construct-term, summon-golem, summon-familiar, pr-merge,
 #                slack-pr-mark, familiar-remote and remind-at unit tests
 #                (remind-at: macOS only, skipped elsewhere);
+#                every summon-mutants.mjs entry still matches its script
+#                (the full mutation run stays manual: it takes minutes);
 #                verbs.json in sync with the Claude settings.base.json;
 #                every sh and bash script passes shellcheck -S warning
 #                (skipped when shellcheck is not installed, but not in CI)
@@ -75,6 +77,7 @@ step "golem lane tests" node --test scripts/sandbox/golem-request.test.mjs
 step "construct-term tests" node --test scripts/.scripts/tests/construct-term.test.mjs
 step "summon-golem tests" node --test scripts/.scripts/tests/summon-golem.test.mjs
 step "summon-familiar tests" node --test scripts/.scripts/tests/summon-familiar.test.mjs
+step "summon mutants match" node scripts/.scripts/tests/summon-mutants.mjs --stale
 step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
 step "slack-pr-mark tests" node --test scripts/.scripts/tests/slack-pr-mark.test.mjs
 step "familiar-remote tests" node --test scripts/familiar-remote/test/*.test.mjs
