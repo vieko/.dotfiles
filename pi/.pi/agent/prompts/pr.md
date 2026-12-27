@@ -39,4 +39,20 @@ make that option concrete:
 - a Slack one-liner to the author in my voice (`~/private/profile/slack-voice.md`):
   the verdict and the one thing they need to do, by name.
 
+**Factory PRs.** When the PR has the `software-factory` label, nobody reads
+the review on the author's side: a GitHub review blocks the merge but starts
+no work. If the verdict is request changes, replace the Slack one-liner with
+a revision request to Index, as a reply under the PR's run post in
+#gtm-eng-factory (`C0CEVFP9L91`; find the post by PR number):
+
+- one message that starts with `<@U0B9ZCF232S>`, names the PR number, and
+  states every change in full; the factory builds from that message and does
+  not see the GitHub comments;
+- if someone other than the factory has pushed to the branch, the factory
+  refuses revisions: offer to push the fixes instead.
+
+Post it with the review when I pick the option. Once the revision is good, I
+click Merge on the factory's newest post: that withdraws my change request, so
+no GitHub approval is needed.
+
 Do not submit the review, post comments, or merge until I pick an option.
