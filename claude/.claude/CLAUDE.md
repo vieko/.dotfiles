@@ -118,9 +118,8 @@ When a merge needs the user's word:
   your own branch never needs its own word; a force-push does. Stop and wait instead when a
   check fails, a review asks for changes, or the user comments or asks a
   question before the merge.
-- **`~/dev/gtm`**: follow the `~/dev/gtm` entry in
-  `~/.pi/agent/AGENTS.md` ("When a merge needs its own word"); read it
-  before you open the PR. Without a Slack tool in this session, give the
+- **`~/dev/gtm`**: follow `~/.dotfiles/docs/gtm-prs.md`; read it before
+  you open the PR. Without a Slack tool in this session, give the
   user the one-liner to post; their `posted` reply stands in for the
   post, and the merge then follows on green and approved.
 - **Other team repos** (`vercel/*`, anything with other reviewers): merge

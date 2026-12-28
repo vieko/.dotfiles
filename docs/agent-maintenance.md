@@ -211,7 +211,10 @@ mkdir -p <repo>/.pi && cat > <repo>/.pi/settings.json <<'EOF'
 EOF
 ```
 
-`~/dev/gtm` has one (its `.gitignore` already covers `.pi/`). The path
+`~/dev/gtm` has one (its `.gitignore` already covers `.pi/`). Since
+2026-12-28 it lists only `vercel-sandbox`: in the 14 days before, that was
+the only one of the 37 skills any session read. Add a folder name after
+`skills/` to load one more. The path
 ends in a stable `current` symlink, not a version directory:
 
 ```
