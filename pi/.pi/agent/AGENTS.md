@@ -170,31 +170,12 @@ comments on the PR or asks a question before the merge. Two weeks of
 sessions (2026-10-29 to 2026-11-12) had no "hold" reply in 122 PRs; in
 these repos the second word only added a turn.
 
-**`~/dev/gtm`**: the user has a standing instruction (2026-11-29): merge
-when the required checks are green and the review is approved, without
-waiting for a reply. When you open the PR, post its Slack one-liner
-yourself (2026-12-18) as a reply in the current PR thread in
-`#team-gtm-engineering`, through the Slack MCP server (posts show "via
-Pi"). Read the channel before you decide. On a working day the current
-thread is today's daily thread. On a weekend or holiday, a team member
-often posts one thread for the whole stretch, on its first day (e.g.
-`:gtm-eng: Weekend PR thread` on Saturday 2026-12-19, used on Sunday;
-a `Holiday PR thread` the same way): it stays current until the next
-daily thread appears, so post there even when it is days old. Never
-start a thread or post a top-level message: if the newest PR thread is
-a daily thread from an earlier working day, or there is none, tell the
-user and do not post. A draft PR
-posts `:pr-draft:`. When the PR is ready, run
-`~/.scripts/slack-pr-mark.mjs <n> --ready` to edit it to `:pr:` (the
-Slack MCP server cannot edit). `pr-merge.sh` reacts `:merged:` on the
-one-liner after the merge; for a PR merged another way, run
-`slack-pr-mark.mjs <n> --merged`. If it exits 4 with an expired token,
-make any Slack MCP call (for example, read the thread) and run it again.
-The merge waits for the post (gtm's "do not merge until it is posted"
-rule). Put the one-liner and its permalink in your announcement. When you
-announce, start `pr-wait --for checks,review --detach --notify` and run
-the sequence below when it reports ok. A failed check, a request for
-changes, or a comment or question from the user still stops the merge.
+**`~/dev/gtm`**: the user has a standing instruction to merge when the
+required checks are green, the review is approved and the PR's Slack
+one-liner is posted, without waiting for a reply. A failed check, a
+request for changes, or a comment or question from the user stops the
+merge. Read `~/.dotfiles/docs/gtm-prs.md` before you open, mark ready or
+merge a PR there: it says where and how to post.
 
 **Other team repos** (any other `vercel/*` repo, anything with other
 reviewers): after the announcement the user replies `merge it` (or
