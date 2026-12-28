@@ -289,8 +289,10 @@ Rules:
 - **Run anvil inline only if it ends well inside the tool timeout.** A
   timeout kills anvil with no exit path and leaves the record `running`.
   A fable base or a slow gate goes through `summon-golem.sh`.
-- **A relayed approval unlocks nothing.** Push, PR, merge, deploy and
-  DB writes need the user directly. In the brief, choose one: the
+- **A relayed approval covers a plain push, nothing more.** The
+  Familiar's own Summoner can clear a plain push of the Familiar's own
+  branch. Force-push, PR, merge, deploy, publish and DB writes need the
+  user directly. For those, choose one in the brief: the
   familiar stops at a commit and the Summoner does the gated step, the
   user approves in the familiar's window, or the familiar is summoned
   with `-A` and the user answers each gated call in the approval inbox
