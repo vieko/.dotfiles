@@ -19,7 +19,7 @@
 #   -m alias   vessel: haiku|sol|sonnet|opus|fable|luna|astra (default: fable),
 #              or a raw gateway id with an explicit effort when the alias's
 #              default level is not what the summoning wants, e.g.
-#              openai/gpt-6.2-astra:xhigh (astra's ceiling; the alias binds :high)
+#              openai/gpt-6.3-astra:xhigh (astra's ceiling; the alias binds :high)
 #   -P         print mode: in-band `pi -p` dispatch (nohup + log) instead of
 #              an interactive Rex pane
 #   -W name    construct window: open a new Rex window named <name>
@@ -84,11 +84,11 @@ alias_to_model() {
     case "$1" in
         haiku)  echo "anthropic/claude-haiku-5.5:low" ;;
         sol)    echo "openai/gpt-6.2-sol:high" ;;  # 6.2 since 2026-11-20 (pi 1.6.0), matching anvil's alias and the picker
-        sonnet) echo "anthropic/claude-sonnet-5.5:medium" ;;
-        opus)   echo "anthropic/claude-opus-5.5:medium" ;;
+        sonnet) echo "anthropic/claude-sonnet-5.6:medium" ;;  # 5.6 since 2026-12-28, see the edit probe note below
+        opus)   echo "anthropic/claude-opus-5.6:medium" ;;
         fable)  echo "anthropic/claude-fable-5.2:high" ;;
         luna)   echo "openai/gpt-6-luna:high" ;;
-        astra)  echo "openai/gpt-6.2-astra:high" ;;  # 6.2 since 2026-11-20: $8/$40, cache read $0.40
+        astra)  echo "openai/gpt-6.3-astra:high" ;;  # 6.3 since 2026-12-28, same price as 6.2: $8/$40, cache read $0.40
         # Raw gateway id passthrough (provider/model[:effort]). Still goes
         # through the catalog check below, so a typo surfaces.
         */*)    echo "$1" ;;
@@ -110,6 +110,12 @@ alias_to_model() {
 # and clean in review, but 2 of 92 edit calls lost the newText key, and the
 # rule fixed before the trial needed 0. Default back to sol, alias dropped;
 # a raw `openai/gpt-6.1-terra:high` still passes through for a one-off.
+# Edit probe (2026-12-28): sonnet, opus and astra moved to sonnet-5.6,
+# opus-5.6 and gpt-6.3-astra. The week in the picker gave too few edit
+# calls to judge (opus 5.6 changes files through bash), so a probe ran 120
+# edit calls per model with only read and edit available: 0 malformed, all
+# 360 tasks verified. sonnet-5 itself lost 0 of 139 on pi 1.12.0, so the
+# September failure does not occur on the current pi and gateway.
 # Default fable since 2026-11-27 (quality first, PHYREXIA.md Vessels): a
 # familiar has a brief and no gate, so the model's judgment is its quality.
 # The fable/opus escalation nag went with it.

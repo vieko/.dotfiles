@@ -11,7 +11,7 @@ import { ADDRESS, PANE, expectCode, fixture, only } from "./summon-fixture.mjs";
 
 const BRIEF = "triage-task-brief.md";
 const CONTENT = "# Triage task\nReview the local notes.\n";
-const MODEL = "anthropic/claude-sonnet-5.5:medium";
+const MODEL = "anthropic/claude-sonnet-5.6:medium";
 const PROVIDER = "vercel-ai-gateway";
 const RAW = "openai/gpt-6.2-astra:xhigh";
 const MODES = [
