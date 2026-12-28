@@ -11,11 +11,11 @@ import { join } from 'node:path';
 export const ALIASES = {
   haiku: 'anthropic/claude-haiku-5.5:low',
   sol: 'openai/gpt-6.2-sol:high',
-  sonnet: 'anthropic/claude-sonnet-5.5:medium',
-  opus: 'anthropic/claude-opus-5.5:medium',
+  sonnet: 'anthropic/claude-sonnet-5.6:medium',
+  opus: 'anthropic/claude-opus-5.6:medium',
   fable: 'anthropic/claude-fable-5.2:high',
   luna: 'openai/gpt-6-luna:high',
-  astra: 'openai/gpt-6.2-astra:high',
+  astra: 'openai/gpt-6.3-astra:high',
 };
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 

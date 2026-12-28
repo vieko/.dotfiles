@@ -49,7 +49,7 @@ fs.appendFileSync(path.join(process.env.FAKE_RECORDS, name), JSON.stringify({ ar
 switch (name) {
 	case "pi":
 		if (args[0] === "--list-models") {
-			for (const id of ["anthropic/claude-sonnet-5.5", "anthropic/claude-fable-5.2", "openai/gpt-6.2-astra"]) {
+			for (const id of ["anthropic/claude-sonnet-5.6", "anthropic/claude-fable-5.2", "openai/gpt-6.2-astra"]) {
 				console.log("vercel-ai-gateway " + id);
 			}
 		} else if (args[0] === "-p") {

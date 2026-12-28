@@ -187,8 +187,10 @@ review. Defaults per construct; override when the work needs it, and say
 why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
 
 - **Summoner**: `claude-opus-5.6`, the Pi default since 2026-12-22 (same
-  price as 5.5; the default feeds the edit watch that ends 2026-12-28).
-  Familiar and golem bindings stay as they are until that watch ends.
+  price as 5.5). The `sonnet`, `opus` and `astra` aliases moved to
+  Sonnet 5.6, Opus 5.6 and GPT-6.3 Astra on 2026-12-28, for familiars and
+  anvil: an edit probe found 0 malformed in 120 edit calls per model
+  (`summon-familiar.sh`, the note under `alias_to_model`).
   Use fable through counsel for hard architecture or review reads.
 - **Familiar**: `claude-fable-5.2:high` (the default since 2026-11-27).
   A familiar gets a brief, not a gate, so judgment decides its quality.
@@ -197,7 +199,7 @@ why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
   first). Change it only after a third-family or human read.
   **Trial, 2026-12-23 to 2026-12-30**: small, well-defined briefs go to
   Sonnet 5.6: `-m anthropic/claude-sonnet-5.6:high` (high, as tested; the
-  `sonnet` alias binds 5.5 at medium). It fits when the brief has a clear
+  `sonnet` alias binds 5.6 at medium). It fits when the brief has a clear
   finished state and touches a few files. Fable keeps the rest, and all
   security, permission, privacy, concurrency, deletion and database work.
   Log each task in `~/scratch/sonnet-familiar-trial-notes.md`: date, task,
@@ -223,9 +225,9 @@ why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
   - A spec whose gate cannot see the quality that matters (UI feel,
     prose, an API shape): `-m fable`, with `-r` naming the reason.
 - **Legion**: `sol` members, the golem rule.
-- **Warden**: `claude-sonnet-5.5:medium` (`-m sonnet`). Both trials kept
-  up on it; haiku is untried.
-- **Astra** (`gpt-6.2-astra`): only for work that starts fresh and ends in
+- **Warden**: `claude-sonnet-5.6:medium` (`-m sonnet`). Both trials kept
+  up on 5.5; haiku is untried.
+- **Astra** (`gpt-6.3-astra`): only for work that starts fresh and ends in
   one sitting (review familiars, one-shot assessments, cross-family second
   reads). Its prompt cache misses often after idle gaps; never use it as
   an all-day Summoner.
