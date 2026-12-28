@@ -105,11 +105,15 @@ test("--merged waits for every PR in the message, then reacts once", async () =>
 	assert.deepEqual(s2.writes().map((c) => [c.method, c.params.name, c.params.timestamp]), [["reactions.add", "merged", "3.1"]]);
 });
 
-test("--merged skips a message that already has your :merged:, and --dry-run writes nothing", async () => {
+test("--merged skips a message that already has a :merged: from anyone, and --dry-run writes nothing", async () => {
 	const done = piMsg("4.1", `:pr: <${url(12)}>`, [], { reactions: [{ name: "merged", users: [ME] }] });
 	const s = fakeSlack([done]);
 	await run(opts(12, "merged"), { call: s.call, log: quiet, prState: () => "MERGED" });
 	assert.equal(s.writes().length, 0);
+
+	const byIndex = fakeSlack([piMsg("4.3", `:pr: <${url(12)}>`, [], { reactions: [{ name: "merged", users: ["U0INDEX"] }] })]);
+	await run(opts(12, "merged"), { call: byIndex.call, log: quiet, prState: () => "MERGED" });
+	assert.equal(byIndex.writes().length, 0);
 
 	const s2 = fakeSlack([piMsg("4.2", `:pr: <${url(13)}>`, [])]);
 	await run(opts(13, "merged", { dry: true }), { call: s2.call, log: quiet, prState: () => "MERGED" });
