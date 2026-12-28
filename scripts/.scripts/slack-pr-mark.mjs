@@ -17,7 +17,8 @@
 // threads (top-level messages with "PR thread" in them), and acts only on
 // messages you sent. --ready edits only messages sent through the Pi app,
 // never ones you typed. --merged reacts only when every PR linked in the
-// message is merged (a multi-PR one-liner waits for its last merge).
+// message is merged (a multi-PR one-liner waits for its last merge), and
+// not when anyone has reacted `:merged:` already: Index marks factory PRs.
 //
 // Token: the Slack entry in ~/.pi/agent/mcp-auth.json (SLACK_PR_MARK_AUTH
 // overrides the path). The token rotates every 12 hours and Pi refreshes it
@@ -209,7 +210,7 @@ export async function run(o, { call, log = console.log, prState = ghState }) {
 			await call("chat.update", { channel: o.channel, ts: m.ts, text: edit.text, blocks: edit.blocks }, { json: true });
 			log(`[OK] ${where}: :pr-draft: -> :pr:`);
 		} else {
-			if ((m.reactions ?? []).some((r) => r.name === "merged" && (r.users ?? []).includes(m.user))) {
+			if ((m.reactions ?? []).some((r) => r.name === "merged")) {
 				log(`[OK] ${where}: already has :merged:`);
 				continue;
 			}
