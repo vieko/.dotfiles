@@ -110,7 +110,7 @@ When you open a PR, end the reply with the PR title and URL on their own
 lines, then one sentence on what the PR brings (call out flag-gated
 work). Repo rules may add more (`~/dev/gtm` adds a Slack one-liner).
 
-A merge needs the user's word:
+When a merge needs the user's word:
 
 - **Personal repos** (owner `vieko`, no repo rule asking for a Slack post
   or a second reviewer): the user's go-ahead for the change covers the
@@ -118,10 +118,14 @@ A merge needs the user's word:
   your own branch never needs its own word; a force-push does. Stop and wait instead when a
   check fails, a review asks for changes, or the user comments or asks a
   question before the merge.
-- **Team repos** (`~/dev/gtm`, `vercel/*`, anything with other
-  reviewers): merge only after the user replies `merge it`, `merge when
-  green` or `posted` in this session. Do not ask again after that reply,
-  and do not ask whether the Slack post is done.
+- **`~/dev/gtm`**: follow the `~/dev/gtm` entry in
+  `~/.pi/agent/AGENTS.md` ("When a merge needs its own word"); read it
+  before you open the PR. Without a Slack tool in this session, give the
+  user the one-liner to post; their `posted` reply stands in for the
+  post, and the merge then follows on green and approved.
+- **Other team repos** (`vercel/*`, anything with other reviewers): merge
+  only after the user replies `merge it` or `merge when green` in this
+  session. Do not ask again after that reply.
 
 Merge with `gh pr merge <n> --squash`, never `--delete-branch` (it also
 removes the head branch's worktree). Confirm `MERGED`, then remove the
