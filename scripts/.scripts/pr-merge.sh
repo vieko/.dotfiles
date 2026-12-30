@@ -75,8 +75,11 @@ done
 command -v gh >/dev/null || die "gh not found"
 git rev-parse --git-dir >/dev/null 2>&1 || die "run it inside the repo"
 
-info=$(gh pr view "$pr" --json state,mergeStateStatus,headRefName,headRefOid,baseRefName,isCrossRepository,url,mergeCommit 2>&1) ||
-  { echo "[ERROR] gh pr view $pr: $info"; exit 1; }
+# stderr stays apart: gh 2.108+ prints "hint:" lines there, which broke the JSON.
+view_err=$(mktemp)
+info=$(gh pr view "$pr" --json state,mergeStateStatus,headRefName,headRefOid,baseRefName,isCrossRepository,url,mergeCommit 2>"$view_err") ||
+  { echo "[ERROR] gh pr view $pr: $(cat "$view_err")"; rm -f "$view_err"; exit 1; }
+rm -f "$view_err"
 field() { jq -r "$1" <<<"$info"; }
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=scripts/.scripts/lib/pr-wait/vercel-security.sh
