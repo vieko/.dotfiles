@@ -199,7 +199,8 @@ why. Available models per host: `~/.pi/agent/hosts/enabledModels.<host>.json`.
   The bake-off did not settle this: the two blind readers split by model
   family (fable's reader ranked fable first, astra's ranked sol and astra
   first). Change it only after a third-family or human read.
-  **Trial, 2026-12-23 to 2026-12-30**: small, well-defined briefs go to
+  **Trial, 2026-12-23 to 2027-01-06** (extended once, after a first week
+  with no tasks; no second extension): small, well-defined briefs go to
   Sonnet 5.6: `-m anthropic/claude-sonnet-5.6:high` (high, as tested; the
   `sonnet` alias binds 5.6 at medium). It fits when the brief has a clear
   finished state and touches a few files. Fable keeps the rest, and all
