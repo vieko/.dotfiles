@@ -30,8 +30,10 @@
 # Alert buttons: Resume opens the session and closes the reminder once pi
 # runs. Snooze 1h shows the alert again in an hour. Later (or no answer for
 # 6h) leaves it open in --list. A live session's Rex tab gets focus; an
-# offline session resumes with `pi --session <id>` in a new Rex session,
-# named for the slug, where the queued brief is the first thing it reads. A
+# offline session resumes with `pi --session <id>` in a new Rex tab, named
+# for the slug, where the queued brief is the first thing it reads. The tab
+# goes in the Rex session where that conversation last ran, or else in the
+# repo's standing Rex session (e.g. gtm), created when missing. A
 # session with no file to resume gets a new pi session there, seeded with the
 # brief. A failed resume leaves the reminder open with its brief. Rex is the
 # only terminal this script opens or focuses: without a Rex server, Resume
@@ -161,7 +163,7 @@ json_field() {
 # directory. Exit 1 when the pane is gone, busy, or not ready in time.
 idle_pane_of() {
   local block sess fg pid i
-  block=$(cat "$PANES_DIR/$1" 2>/dev/null) && [[ "$block" == block:* ]] || return 1
+  read -r block 2>/dev/null < "$PANES_DIR/$1" && [[ "$block" == block:* ]] || return 1
   sess=$(rex block inspect "$block" --json 2>/dev/null | json_field session_id)
   [[ "$sess" == session:* ]] || return 1
   for (( i = 0; i < ${REMIND_PANE_TRIES:-30}; i++ )); do
@@ -249,32 +251,75 @@ close_empty_rex_session() {
   return 1
 }
 
-# Opens pi in a new Rex session labelled for the reminder, and waits until pi
-# is up. Rex runs the command through the login shell's environment, so PATH
-# and secrets are right even from launchd. Args: cwd, label, address to wait
-# for (or ""), pi args... Prints the session id, or on exit 1 the reason.
-# A Rex server refuses new sessions at its limit (64 by default), which failed
-# four resumes on 2026-12-28 and 29: then one empty session makes room.
+# The label of the standing Rex session for a directory: its repo's name, the
+# same for every worktree, or the directory's own name outside a repo.
+standing_label() {
+  local dir=$1 common
+  common=$(/usr/bin/git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && dir=$(dirname "$common")
+  dir=$(basename "$dir")
+  printf '%s\n' "${dir#.}" | tr '[:upper:]' '[:lower:]'
+}
+
+# Prints the Rex session a conversation belongs in, when it is there: the one
+# with its last pane (the user may have moved the tab), else the recorded one
+# (the pane closed with pi), else the standing session. Args: pi session id
+# (or ""), standing label.
+rex_home_of() {
+  local block="" recorded="" sess
+  if [[ -n "$1" && -f "$PANES_DIR/$1" ]]; then { read -r block; read -r recorded; } < "$PANES_DIR/$1" || true; fi
+  if [[ "$block" == block:* ]]; then
+    sess=$(rex block inspect "$block" --json 2>/dev/null | json_field session_id)
+    [[ "$sess" == session:* ]] && { echo "$sess"; return 0; }
+  fi
+  if [[ "$recorded" == session:* ]] && rex session inspect "$recorded" --json >/dev/null 2>&1; then
+    echo "$recorded"; return 0
+  fi
+  rex ls --json 2>/dev/null | "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const s=JSON.parse(d).sessions.find(s=>s.label===process.argv[1]);if(!s)process.exit(1);console.log(s.session_id)})' "$2" 2>/dev/null
+}
+
+# Opens pi in a new Rex tab and waits until pi is up. Rex runs the command
+# through the login shell's environment, so PATH and secrets are right even
+# from launchd. Args: cwd, tab label, pi session id whose Rex session to use
+# (or ""), address to wait for (or ""), pi args... Prints "<session id>
+# <window id> <session label>", or on exit 1 the reason.
+# One Rex session per resume filled the server's limit of 64, which failed
+# four resumes on 2026-12-28 and 29. Hence a tab; and when a session must be
+# made at the limit, one empty session makes room.
 open_pi_rex() {
-  local cwd=$1 label=$2 waddr=$3 cmd sess i try err errfile
-  shift 3
+  local cwd=$1 label=$2 home_sid=$3 waddr=$4 standing cmd out sess="" window="" i try err="" errfile lock="$STATE_DIR/.rex-open"
+  shift 4
   cmd="$(printf '%q ' "$PI_BIN" "$@"); rc=\$?; echo; echo \"[INFO] pi exited (rc=\$rc)\"; exec $(printf '%q' "${SHELL:-/bin/bash}") -l"
+  standing=$(standing_label "$cwd")
+  mkdir -p "$STATE_DIR"
   errfile=$(mktemp) || { echo "could not make a temporary file"; return 1; }
-  for try in 1 2; do
-    sess=$(rex new "${label:0:32}" --cwd "$cwd" --json -- /bin/bash -c "$cmd" 2>"$errfile" | json_field session_id)
-    [[ "$sess" == session:* ]] && break
-    err=$(tr '\n' ' ' < "$errfile")
-    [[ "$try" == 1 && "$err" == *"maximum of"*sessions* ]] && close_empty_rex_session || break
-  done
+  # Alerts answered together must not each make the standing session. A lock
+  # that stays longer than the wait was left by a killed run.
+  for (( i = 0; i < 50; i++ )); do mkdir "$lock" 2>/dev/null && break; sleep 0.2; done
+  sess=$(rex_home_of "$home_sid" "$standing") || sess=""
+  if [[ "$sess" == session:* ]]; then
+    window=$(rex window new "$label" -s "$sess" --cwd "$cwd" --focus=false --json -- /bin/bash -c "$cmd" 2>"$errfile" | json_field window_id)
+  else
+    for try in 1 2; do
+      out=$(rex new "$standing" --window "$label" --cwd "$cwd" --json -- /bin/bash -c "$cmd" 2>"$errfile") || true
+      sess=$(json_field session_id <<<"$out") window=$(json_field initial_windows.0.window_id <<<"$out")
+      [[ "$sess" == session:* ]] && break
+      err=$(tr '\n' ' ' < "$errfile")
+      [[ "$try" == 1 && "$err" == *"maximum of"*sessions* ]] && close_empty_rex_session || break
+    done
+  fi
+  err=$(tr '\n' ' ' < "$errfile")
   rm -f "$errfile"
-  [[ "$sess" == session:* ]] || { echo "Rex opened no session: ${err:-no error text}"; return 1; }
+  rmdir "$lock" 2>/dev/null || true
+  [[ "$sess" == session:* && "$window" == window:* ]] || { echo "Rex opened no tab: ${err:-no error text}"; return 1; }
   # REMIND_PI_TRIES: half-second checks before pi counts as not started.
   for (( i = 0; i < ${REMIND_PI_TRIES:-40}; i++ )); do
     sleep 0.5
-    if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null && { echo "$sess"; return 0; }
-    elif (( i >= 8 )); then echo "$sess"; return 0; fi
+    if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null || continue
+    elif (( i < 8 )); then continue; fi
+    echo "$sess $window $(rex session inspect "$sess" --json 2>/dev/null | json_field label)"
+    return 0
   done
-  echo "pi did not start in Rex session $label"
+  echo "pi did not start in Rex tab $label"
   return 1
 }
 
@@ -353,7 +398,7 @@ send_brief() {
 # directory with the target's model, seeded from a file, never from argv
 # (the SentinelOne rule in summon-golem.sh). Exit 0 only when pi is running.
 start_fresh() {
-  local addr=$1 slug=$2 tokens provider model thinking seed where note rsess fresh_sid fresh_addr
+  local addr=$1 slug=$2 tokens provider model thinking seed where note opened rsess rwindow rlabel fresh_sid fresh_addr
   local -a args=()
   target_info "$addr" || { echo "$addr matches no session"; return 1; }
   [[ -d "$T_CWD" ]] || { echo "$addr has no cwd"; return 1; }
@@ -377,10 +422,11 @@ start_fresh() {
   fresh_addr=$("${NODE:-node}" -e 'const c=require("node:crypto");console.log("s-"+c.createHash("sha256").update("session\0"+process.argv[1]).digest("hex").slice(0,12))' "$fresh_sid")
   args+=(--session-id "$fresh_sid" "@$seed" "Do the reminder in the attached file.")
   rex_up || { echo "no Rex server; run: cd $T_CWD && pi @$seed"; return 1; }
-  rsess=$(open_pi_rex "$T_CWD" "$slug" "$fresh_addr" "${args[@]}") ||
-    { echo "$rsess; run: cd $T_CWD && pi @$seed"; return 1; }
-  rex_show "$rsess" || true
-  where="Rex session $slug"
+  opened=$(open_pi_rex "$T_CWD" "$slug" "$T_SID" "$fresh_addr" "${args[@]}") ||
+    { echo "$opened; run: cd $T_CWD && pi @$seed"; return 1; }
+  read -r rsess rwindow rlabel <<<"$opened"
+  rex_show "$rsess" "$rwindow" || true
+  where="tab $slug of Rex session $rlabel"
   note="Reminder $slug fired while this session was offline with $(( tokens / 1000 ))K tokens of context, so it ran in a new session ($fresh_addr) in $where, not here. Its brief is in $seed. No action is needed in this session; do not do the task of the reminder again."
   printf '%s' "$note" | "${NODE:-node}" "$PIPOST" send --to "$addr" --from "reminder:$slug" >/dev/null 2>&1 || true
   echo "started a new session $fresh_addr in $where; $T_NAME is offline with $(( tokens / 1000 ))K tokens and got a note"
@@ -403,12 +449,12 @@ open_for() {
 }
 
 # Opens the session behind a pi-post address: focuses its Rex tab when it is
-# live, resumes it in a new Rex session when it is offline, and starts a new
+# live, resumes it in a new Rex tab when it is offline, and starts a new
 # session with the brief when there is nothing to resume. Exit 0 only when
 # pi is running; otherwise prints the reason and a manual command.
 # With --same-pane, an offline session goes back to its own idle pane.
 resume_session() {
-  local addr=$1 slug=${2:-} same_pane=${3:-} sid cwd name pid file wname brief rsess rblock rwindow
+  local addr=$1 slug=${2:-} same_pane=${3:-} sid cwd name pid file wname brief opened rsess rblock rwindow rlabel
   if [[ -f "$REGISTRY/$addr.json" ]]; then
     sid=$(reg_field "$addr" sessionId) cwd=$(reg_field "$addr" cwd)
     name=$(reg_field "$addr" name || echo "$addr") pid=$(reg_live_pid "$addr" || true)
@@ -439,17 +485,19 @@ resume_session() {
     return 0
   fi
   if [[ -n "${file:-}" ]]; then
-    rsess=$(open_pi_rex "$cwd" "$wname" "$addr" --session "$file") ||
-      { echo "$rsess; run: cd $cwd && pi --session $sid"; return 1; }
-    echo "resumed offline session $name in Rex session $wname"
+    opened=$(open_pi_rex "$cwd" "$wname" "$sid" "$addr" --session "$file") ||
+      { echo "$opened; run: cd $cwd && pi --session $sid"; return 1; }
+    read -r rsess rwindow rlabel <<<"$opened"
+    echo "resumed offline session $name in tab $wname of Rex session $rlabel"
   else
     [[ -n "$slug" && -s "$STATE_DIR/$slug.txt" ]] || { echo "$name has no session file and no brief to start from"; return 1; }
     brief="Reminder $slug was for session $name ($addr), which cannot be resumed. Its brief follows."$'\n\n'"$(cat "$STATE_DIR/$slug.txt")"
-    rsess=$(open_pi_rex "$cwd" "$wname" "" "$brief") ||
-      { echo "$rsess; brief: $STATE_DIR/$slug.txt"; return 1; }
-    echo "$name had no session file; started a new session with the brief in Rex session $wname"
+    opened=$(open_pi_rex "$cwd" "$wname" "$sid" "" "$brief") ||
+      { echo "$opened; brief: $STATE_DIR/$slug.txt"; return 1; }
+    read -r rsess rwindow rlabel <<<"$opened"
+    echo "$name had no session file; started a new session with the brief in tab $wname of Rex session $rlabel"
   fi
-  rex_show "$rsess" || true
+  rex_show "$rsess" "$rwindow" || true
 }
 
 # Prints pending, "snoozed to HH:MM", or open.

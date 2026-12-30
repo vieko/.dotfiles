@@ -7,7 +7,7 @@
 #   pi-halted.sh --tsv           the same, tab-separated, for scripts
 #   pi-halted.sh --resume <addr|all> [...]
 #                                resume them, each in the Rex pane it had, or
-#                                in a new Rex session when that pane is gone
+#                                in a new Rex tab when that pane is gone
 #                                or busy; opens Rex first if it is not running
 #   pi-halted.sh --alert         one alert listing them, with a choice of
 #                                which to resume; once per boot (login job).

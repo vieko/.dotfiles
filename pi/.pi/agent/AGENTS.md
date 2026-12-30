@@ -71,6 +71,21 @@ are detached processes. "Wrap up" is the `/wrap` checklist, not a close.
 The agent closes its own Pi session with `end_session` (the user has
 `/close`) and the constructs it started with `construct-term.sh close`.
 
+When to open which (Pi and Claude Code alike):
+
+| | Agent session | Rex session |
+|---|---|---|
+| Is | one conversation with one goal | one work stream: an epic, an issue, or a repo's small tasks |
+| New when | the goal changes, or the next step does not need this context | no Rex session you have fits the work |
+| Otherwise | continue it, or resume it for a follow-up | open a tab in the one that fits |
+| Close when | `/wrap` says it is safe | the issue or epic is done |
+
+A new conversation is normally a new tab, not a new Rex session; use a
+split only to see two side by side. Small unrelated tasks go in the repo's
+standing Rex session, named for the repo (`gtm`, `dotfiles`). A tab in the
+wrong place moves with `rex window move <tab> --to <session>`, and its
+programs keep running. Rex refuses new sessions at 64.
+
 Source of truth is per machine -- check `hostname` and read the matching
 plane file before summoning:
 
