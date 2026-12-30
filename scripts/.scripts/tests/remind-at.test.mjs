@@ -33,6 +33,7 @@ switch (args[0]) {
   }
   case "block": {
     // One pane: FAKE_REX_PANE is its foreground program, or unset when gone.
+    if (args[1] === "ls") { say({ blocks: args[3] === "session:empty" ? [] : [{ block_id: "block:1" }] }); break; }
     const fg = process.env.FAKE_REX_PANE;
     if (!fg) process.exit(1);
     if (args[1] === "inspect") say({ session_id: "session:old" });
@@ -47,11 +48,19 @@ switch (args[0]) {
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), pid: Number(process.env.FAKE_REX_PID) }));
     break;
   }
-  case "ls": say({ sessions: process.env.FAKE_REX_PLACE ? [{ session_id: "session:live" }] : [] }); break;
+  case "session": say({ session_id: args[2], label: "l", ...(args[2] === "session:empty" ? {} : { windows: [{ window_id: "window:1" }] }) }); break;
+  case "kill": fs.writeFileSync(process.env.FAKE_REX_LOG + ".killed", args[1]); break;
+  case "ls": if (process.env.FAKE_REX_FULL) { say({ sessions: process.env.FAKE_REX_FULL.split(",").map((s) => ({ session_id: "session:" + s })) }); break; }
+    say({ sessions: process.env.FAKE_REX_PLACE ? [{ session_id: "session:live" }] : [] }); break;
   case "do": if (process.env.FAKE_REX_PLACE) console.log('"block:7 window:3"'); break;
   case "focus": break;
   case "client": say({ clients: [{ client_id: "client:1", info: { kind: "app" } }] }); break;
   case "new": {
+    // FAKE_REX_FULL: the sessions of a server at its limit, until one is killed.
+    if (process.env.FAKE_REX_FULL && !fs.existsSync(process.env.FAKE_REX_LOG + ".killed")) {
+      console.error("Error: server already has its maximum of 64 sessions; destroy one before creating another");
+      process.exit(1);
+    }
     const cmd = args[args.length - 1];
     const sid = cmd.match(/--session-id ([0-9a-f-]+)/)?.[1];
     const addr = sid
@@ -178,6 +187,28 @@ test("a pi that does not start is a failed resume", { skip }, () => {
 	const r = run(h, ["--open", h.addr], { FAKE_REX_PI_FAILS: "1", REMIND_PI_TRIES: "2" });
 	assert.equal(r.code, 2);
 	assert.match(r.err, /pi did not start in Rex session old-session; run: cd \S+ && pi --session/);
+});
+
+const kills = (r) => r.calls.filter((c) => c.includes("kill")).map((c) => c.at(-1));
+
+test("at the Rex session limit one empty session is closed and the resume goes on", { skip }, () => {
+	const h = home();
+	const r = run(h, ["--open", h.addr], { FAKE_REX_FULL: "busy,empty" });
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(kills(r), ["session:empty"]);
+	assert.equal(r.news.length, 2);
+	assert.match(readFileSync(join(h.dir, "scratch/logs/reminders.log"), "utf8"), /closed empty session l \(session:empty\)/);
+});
+
+test("at the Rex session limit with no empty session, nothing is closed and Rex's error is shown", { skip }, () => {
+	const h = home();
+	const state = reminder(h, slug);
+	const r = run(h, ["--resume", slug], { FAKE_REX_FULL: "busy,other" });
+	assert.equal(r.code, 2);
+	assert.deepEqual(kills(r), []);
+	assert.equal(r.news.length, 1);
+	assert.match(r.err, /Rex opened no session: .*maximum of 64 sessions.*; run: cd \S+ && pi --session/);
+	assert.equal(existsSync(join(state, `${slug}.meta`)), true);
 });
 
 test("a live session gets focus in Rex; outside Rex the script says so", { skip }, () => {

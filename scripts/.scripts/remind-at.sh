@@ -230,24 +230,51 @@ rex_show() {
   [[ -n "$client" ]] && rex -C "$client" "do" session.select session_id="$sess" ${window:+window_id="$window"} >/dev/null 2>&1
 }
 
+# Closes one Rex session that has no tabs and no blocks, and logs it. Rex keeps
+# such a session when its last tab closes ("Keep session" in its settings).
+# Closes nothing when it cannot read the session. Exit 1 when none is empty.
+close_empty_rex_session() {
+  local id info blocks
+  for id in $(rex ls --json 2>/dev/null | grep -o '"session:[^"]*"' | tr -d '"'); do
+    info=$(rex session inspect "$id" --json 2>/dev/null) && blocks=$(rex block ls -s "$id" --json 2>/dev/null) || continue
+    "${NODE:-node}" -e '
+      const [id, info, blocks] = process.argv.slice(1), none = (v) => v == null || (Array.isArray(v) && v.length === 0);
+      const s = JSON.parse(info), b = JSON.parse(blocks);
+      process.exit(s.session_id === id && none(s.windows) && Array.isArray(b.blocks) && b.blocks.length === 0 ? 0 : 1)' \
+      "$id" "$info" "$blocks" 2>/dev/null || continue
+    rex kill "$id" >/dev/null 2>&1 || continue
+    log rex "session limit reached; closed empty session $(json_field label <<<"$info") ($id)"
+    return 0
+  done
+  return 1
+}
+
 # Opens pi in a new Rex session labelled for the reminder, and waits until pi
 # is up. Rex runs the command through the login shell's environment, so PATH
 # and secrets are right even from launchd. Args: cwd, label, address to wait
-# for (or ""), pi args... Prints the session id. Exit 1 when pi does not start.
+# for (or ""), pi args... Prints the session id, or on exit 1 the reason.
+# A Rex server refuses new sessions at its limit (64 by default), which failed
+# four resumes on 2026-12-28 and 29: then one empty session makes room.
 open_pi_rex() {
-  local cwd=$1 label=$2 waddr=$3 cmd sess i
+  local cwd=$1 label=$2 waddr=$3 cmd sess i try err errfile
   shift 3
   cmd="$(printf '%q ' "$PI_BIN" "$@"); rc=\$?; echo; echo \"[INFO] pi exited (rc=\$rc)\"; exec $(printf '%q' "${SHELL:-/bin/bash}") -l"
-  sess=$(rex new "${label:0:32}" --cwd "$cwd" --json -- /bin/bash -c "$cmd" 2>/dev/null \
-    | "${NODE:-node}" -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).session_id))') || return 1
-  [[ "$sess" == session:* ]] || return 1
-  echo "$sess"
+  errfile=$(mktemp) || { echo "could not make a temporary file"; return 1; }
+  for try in 1 2; do
+    sess=$(rex new "${label:0:32}" --cwd "$cwd" --json -- /bin/bash -c "$cmd" 2>"$errfile" | json_field session_id)
+    [[ "$sess" == session:* ]] && break
+    err=$(tr '\n' ' ' < "$errfile")
+    [[ "$try" == 1 && "$err" == *"maximum of"*sessions* ]] && close_empty_rex_session || break
+  done
+  rm -f "$errfile"
+  [[ "$sess" == session:* ]] || { echo "Rex opened no session: ${err:-no error text}"; return 1; }
   # REMIND_PI_TRIES: half-second checks before pi counts as not started.
   for (( i = 0; i < ${REMIND_PI_TRIES:-40}; i++ )); do
     sleep 0.5
-    if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null && return 0
-    elif (( i >= 8 )); then return 0; fi
+    if [[ -n "$waddr" ]]; then reg_live_pid "$waddr" >/dev/null && { echo "$sess"; return 0; }
+    elif (( i >= 8 )); then echo "$sess"; return 0; fi
   done
+  echo "pi did not start in Rex session $label"
   return 1
 }
 
@@ -351,7 +378,7 @@ start_fresh() {
   args+=(--session-id "$fresh_sid" "@$seed" "Do the reminder in the attached file.")
   rex_up || { echo "no Rex server; run: cd $T_CWD && pi @$seed"; return 1; }
   rsess=$(open_pi_rex "$T_CWD" "$slug" "$fresh_addr" "${args[@]}") ||
-    { echo "pi did not start in Rex session $slug; run: cd $T_CWD && pi @$seed"; return 1; }
+    { echo "$rsess; run: cd $T_CWD && pi @$seed"; return 1; }
   rex_show "$rsess" || true
   where="Rex session $slug"
   note="Reminder $slug fired while this session was offline with $(( tokens / 1000 ))K tokens of context, so it ran in a new session ($fresh_addr) in $where, not here. Its brief is in $seed. No action is needed in this session; do not do the task of the reminder again."
@@ -413,13 +440,13 @@ resume_session() {
   fi
   if [[ -n "${file:-}" ]]; then
     rsess=$(open_pi_rex "$cwd" "$wname" "$addr" --session "$file") ||
-      { echo "pi did not start in Rex session $wname; run: cd $cwd && pi --session $sid"; return 1; }
+      { echo "$rsess; run: cd $cwd && pi --session $sid"; return 1; }
     echo "resumed offline session $name in Rex session $wname"
   else
     [[ -n "$slug" && -s "$STATE_DIR/$slug.txt" ]] || { echo "$name has no session file and no brief to start from"; return 1; }
     brief="Reminder $slug was for session $name ($addr), which cannot be resumed. Its brief follows."$'\n\n'"$(cat "$STATE_DIR/$slug.txt")"
     rsess=$(open_pi_rex "$cwd" "$wname" "" "$brief") ||
-      { echo "pi did not start in Rex session $wname; brief: $STATE_DIR/$slug.txt"; return 1; }
+      { echo "$rsess; brief: $STATE_DIR/$slug.txt"; return 1; }
     echo "$name had no session file; started a new session with the brief in Rex session $wname"
   fi
   rex_show "$rsess" || true
