@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Deletes the module caches vitest leaves in /tmp (/tmp/<21-character id>/ssr/<sha1>), once idle for a day.
+# Each holds up to about 900 files; on 2026-12-30 they and others used up /tmp's inodes and test runs failed.
+#   tmp-sweep            delete them
+#   tmp-sweep --dry-run  only list them
+# A folder goes only if it is ours, holds nothing but ssr/ with files named by a sha1, has no change in it for a day,
+# and no process has it open. Does nothing while a vitest process older than a day runs (watch mode reads its cache).
+set -euo pipefail
+root=${TMP_SWEEP_ROOT:-/tmp}
+idle_minutes=1440
+dry=0
+case "${1:-}" in
+  '') ;;
+  --dry-run) dry=1 ;;
+  *) echo "usage: tmp-sweep [--dry-run]" >&2; exit 2 ;;
+esac
+
+while read -r pid; do
+  age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+  if [ "${age:-0}" -ge $((idle_minutes * 60)) ]; then
+    echo "vitest (pid $pid) has run for over a day: nothing swept"
+    exit 0
+  fi
+done < <(pgrep -u "$(id -u)" -f vitest || true)
+
+# Fail closed: without the list of open files, nothing is known to be idle.
+command -v lsof >/dev/null || { echo "lsof not found: nothing swept" >&2; exit 1; }
+open=$(lsof -w -n -P -u "$(id -u)" -Fn 2>/dev/null || true)
+[ -n "$open" ] || { echo "lsof listed nothing: nothing swept" >&2; exit 1; }
+
+n=0
+while IFS= read -r -d '' dir; do
+  [ -d "$dir/ssr" ] || continue
+  [ -z "$(find "$dir" -mindepth 1 -maxdepth 1 ! -name ssr -print -quit)" ] || continue
+  [ -z "$(find "$dir/ssr" -mindepth 1 -regextype posix-extended \( ! -type f -o ! -regex '.*/[0-9a-f]{40}' \) -print -quit)" ] || continue
+  [ -z "$(find "$dir" -mmin "-$idle_minutes" -print -quit)" ] || continue
+  ! grep -qF -- "n$dir" <<<"$open" || continue
+  if [ "$dry" = 1 ]; then echo "$dir"; else find "$dir" -xdev -depth -delete; fi
+  n=$((n + 1))
+done < <(find "$root" -maxdepth 1 -type d -user "$(id -u)" -regextype posix-extended -regex '.*/[A-Za-z0-9_-]{21}' -print0)
+
+if [ "$dry" = 1 ]; then echo "would delete $n folders"; else echo "deleted $n folders"; fi
+df -i "$root" | tail -n 1

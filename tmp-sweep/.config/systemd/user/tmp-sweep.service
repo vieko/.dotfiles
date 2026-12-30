@@ -1,0 +1,8 @@
+[Unit]
+Description=Delete vitest's idle leftovers in /tmp
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/tmp-sweep
+Nice=19
+IOSchedulingClass=idle
