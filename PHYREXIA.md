@@ -9,8 +9,8 @@ you need the reason for a rule.
 
 ## Topology
 
-    PHYREXIA          plane      Rex sessions
-      +- <window>     project    one per project; random occult name, not a role
+    PHYREXIA          plane      Rex sessions, one per work stream
+      +- <window>     agent      one conversation per tab
       +- <window>     construct  fam-<issue> / golem-<name>; the name is the
                                  in-flight signal; close it on merge
       +- panes        agents     one agent session per pane
@@ -19,8 +19,10 @@ Rex is the terminal (`docs/rex-assessment.md`), and the only one the
 summon scripts use (dotfiles#77): they open, read and close windows
 through `construct-term.sh`, which needs a Rex terminal. Close a finished
 construct window from the Summoner with `construct-term.sh close <name>`.
-Rex cannot move a tab between sessions, so choose the stream at summon
-time: `-S <stream>` on `summon-familiar.sh -W` and `summon-golem.sh`.
+Put a construct in its work stream's Rex session with `-S <stream>` on
+`summon-familiar.sh -W` and `summon-golem.sh`; `rex window move <tab> --to
+<session>` corrects a wrong one. When to open a new Rex session and when a
+tab: "Session lexicon" in the global `AGENTS.md`.
 
 ## Roles
 

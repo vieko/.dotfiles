@@ -102,9 +102,9 @@ Mac app connects to.
 - Our scripts as Lua actions in the command palette.
 - One session per worktree with labels and Collapse Other Sessions.
   Started 2026-11-20 as one session per work stream: `-S <stream>` on
-  the summon scripts opens construct windows in that session (Rex
-  cannot move a tab between sessions: `window move` and `move` stay
-  inside one session), and a pi tab alone in an unnamed session renames
+  the summon scripts opens construct windows in that session (`rex
+  window move --to` moves a tab between sessions since server
+  0.1.0-preview.24), and a pi tab alone in an unnamed session renames
   it (below).
 
 ## Counsel review corrections
@@ -497,7 +497,8 @@ What this changes in the rules above:
   `set-default-session-name.sh`, the `summon` alias and the pi
   `tmux-status` extension are deleted.
 - `remind-at.sh` opens and focuses Rex only. A live session gets focus
-  in its Rex tab. An offline session resumes in a new Rex session. With
+  in its Rex tab. An offline session resumes in a new tab of the
+  Rex session it last ran in, or of the repo's standing one. With
   no Rex server, Resume fails, the reminder stays open, and the message
   has the command to run by hand. `scripts/.scripts/tests/remind-at.test.mjs`
   covers these paths with a stand-in `rex`.

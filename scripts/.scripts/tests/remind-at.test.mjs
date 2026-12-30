@@ -48,16 +48,18 @@ switch (args[0]) {
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), pid: Number(process.env.FAKE_REX_PID) }));
     break;
   }
-  case "session": say({ session_id: args[2], label: "l", ...(args[2] === "session:empty" ? {} : { windows: [{ window_id: "window:1" }] }) }); break;
+  case "session": if (args[2] === "session:gone") process.exit(3); say({ session_id: args[2], label: "l", ...(args[2] === "session:empty" ? {} : { windows: [{ window_id: "window:1" }] }) }); break;
   case "kill": fs.writeFileSync(process.env.FAKE_REX_LOG + ".killed", args[1]); break;
   case "ls": if (process.env.FAKE_REX_FULL) { say({ sessions: process.env.FAKE_REX_FULL.split(",").map((s) => ({ session_id: "session:" + s })) }); break; }
+    if (process.env.FAKE_REX_STANDING) { say({ sessions: [{ session_id: "session:standing", label: "work" }] }); break; }
     say({ sessions: process.env.FAKE_REX_PLACE ? [{ session_id: "session:live" }] : [] }); break;
   case "do": if (process.env.FAKE_REX_PLACE) console.log('"block:7 window:3"'); break;
   case "focus": break;
   case "client": say({ clients: [{ client_id: "client:1", info: { kind: "app" } }] }); break;
+  case "window":
   case "new": {
     // FAKE_REX_FULL: the sessions of a server at its limit, until one is killed.
-    if (process.env.FAKE_REX_FULL && !fs.existsSync(process.env.FAKE_REX_LOG + ".killed")) {
+    if (args[0] === "new" && process.env.FAKE_REX_FULL && !fs.existsSync(process.env.FAKE_REX_LOG + ".killed")) {
       console.error("Error: server already has its maximum of 64 sessions; destroy one before creating another");
       process.exit(1);
     }
@@ -71,7 +73,7 @@ switch (args[0]) {
       const rec = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
       fs.writeFileSync(file, JSON.stringify({ ...rec, pid: Number(process.env.FAKE_REX_PID) }));
     }
-    say({ session_id: "session:new" });
+    say(args[0] === "window" ? { window_id: "window:9" } : { session_id: "session:new", initial_windows: [{ window_id: "window:9" }] });
     break;
   }
   default: console.error("fake rex: unexpected: " + args.join(" ")); process.exit(64);
@@ -124,18 +126,18 @@ function run(h, args, env = {}) {
 }
 const slug = `remind-at-test-${process.pid}`;
 
-test("--open resumes an offline session in a new Rex session", { skip }, () => {
+test("--open with no Rex session to go to makes the standing one, with the tab in it", { skip }, () => {
 	const h = home();
 	const r = run(h, ["--open", h.addr, "my-label"]);
 	assert.equal(r.code, 0, r.err);
-	assert.equal(r.out.trim(), "[OK] resumed offline session old-session in Rex session my-label");
+	assert.equal(r.out.trim(), "[OK] resumed offline session old-session in tab my-label of Rex session l");
 	assert.equal(r.news.length, 1);
 	const [call] = r.news;
-	assert.deepEqual(call.slice(0, 7), ["--autostart=false", "new", "my-label", "--cwd", h.cwd, "--json", "--"]);
+	assert.deepEqual(call.slice(0, 9), ["--autostart=false", "new", "work", "--window", "my-label", "--cwd", h.cwd, "--json", "--"]);
 	assert.match(call.at(-1), /\/\.pi\/agent\/bin\/pi --session \S+0001\.jsonl ; rc=/);
 	assert.ok(call.at(-1).includes(h.sessionFile));
 	// The app is asked to show the new session.
-	assert.ok(r.calls.some((c) => c.includes("session.select") && c.includes("session_id=session:new")));
+	assert.ok(r.calls.some((c) => c.includes("session.select") && c.includes("session_id=session:new") && c.includes("window_id=window:9")));
 });
 
 test("--resume of a fired reminder resumes its offline session and closes the reminder", { skip }, () => {
@@ -143,8 +145,8 @@ test("--resume of a fired reminder resumes its offline session and closes the re
 	const state = reminder(h, slug);
 	const r = run(h, ["--resume", slug]);
 	assert.equal(r.code, 0, r.err);
-	assert.match(r.out, new RegExp(`resumed offline session old-session in Rex session ${slug}`));
-	assert.equal(r.news[0][2], slug);
+	assert.match(r.out, new RegExp(`resumed offline session old-session in tab ${slug} of Rex session l`));
+	assert.equal(r.news[0][4], slug);
 	assert.equal(existsSync(join(state, `${slug}.meta`)), false);
 });
 
@@ -153,7 +155,7 @@ test("a session with no file gets a new session that starts from the brief", { s
 	reminder(h, slug);
 	const r = run(h, ["--resume", slug], { FAKE_REX_ADDR: "" });
 	assert.equal(r.code, 0, r.err);
-	assert.match(r.out, /had no session file; started a new session with the brief in Rex session/);
+	assert.match(r.out, /had no session file; started a new session with the brief in tab \S+ of Rex session l/);
 	assert.match(r.news[0].at(-1), /cannot be resumed\. Its brief follows\.\\n\\nthe brief text/);
 	assert.doesNotMatch(r.news[0].at(-1), /--session /);
 });
@@ -163,7 +165,7 @@ test("a large offline session is not resumed: a new session starts from a seed f
 	reminder(h, slug, { fresh: true });
 	const r = run(h, ["--resume", slug]);
 	assert.equal(r.code, 0, r.err);
-	assert.match(r.out, /started a new session s-[0-9a-f]{12} in Rex session .*old-session is offline with 250K tokens/);
+	assert.match(r.out, /started a new session s-[0-9a-f]{12} in tab \S+ of Rex session l; old-session is offline with 250K tokens/);
 	const cmd = r.news[0].at(-1);
 	assert.match(cmd, /--provider prov --model mod:high --session-id [0-9a-f-]{36} @\S+reminder-\S+\.md/);
 	assert.doesNotMatch(cmd, /--session \S+0001\.jsonl/);
@@ -186,7 +188,7 @@ test("a pi that does not start is a failed resume", { skip }, () => {
 	const h = home();
 	const r = run(h, ["--open", h.addr], { FAKE_REX_PI_FAILS: "1", REMIND_PI_TRIES: "2" });
 	assert.equal(r.code, 2);
-	assert.match(r.err, /pi did not start in Rex session old-session; run: cd \S+ && pi --session/);
+	assert.match(r.err, /pi did not start in Rex tab old-session; run: cd \S+ && pi --session/);
 });
 
 const kills = (r) => r.calls.filter((c) => c.includes("kill")).map((c) => c.at(-1));
@@ -207,7 +209,7 @@ test("at the Rex session limit with no empty session, nothing is closed and Rex'
 	assert.equal(r.code, 2);
 	assert.deepEqual(kills(r), []);
 	assert.equal(r.news.length, 1);
-	assert.match(r.err, /Rex opened no session: .*maximum of 64 sessions.*; run: cd \S+ && pi --session/);
+	assert.match(r.err, /Rex opened no tab: .*maximum of 64 sessions.*; run: cd \S+ && pi --session/);
 	assert.equal(existsSync(join(state, `${slug}.meta`)), true);
 });
 
@@ -226,12 +228,42 @@ test("a live session gets focus in Rex; outside Rex the script says so", { skip 
 });
 
 // Records the pane as the pane-record extension does.
-function paneRecord(h) {
+function paneRecord(h, rexSession = "") {
 	const dir = join(h.dir, ".local/state/pi-halted/panes");
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, h.sid), "block:old\n");
+	writeFileSync(join(dir, h.sid), `block:old\n${rexSession && `${rexSession}\n`}`);
 }
 const sends = (r) => r.calls.filter((c) => c.includes("send"));
+
+for (const [what, recorded, env, want] of [
+	["the Rex session that has its old pane", "session:recorded", { FAKE_REX_PANE: "nvim", FAKE_REX_STANDING: "1" }, "session:old"],
+	["the recorded Rex session when the pane is gone", "session:recorded", { FAKE_REX_STANDING: "1" }, "session:recorded"],
+	["the standing Rex session when both are gone", "session:gone", { FAKE_REX_STANDING: "1" }, "session:standing"],
+	["the standing Rex session when only a block was recorded", "", { FAKE_REX_STANDING: "1" }, "session:standing"],
+])
+	test(`an offline session opens as a tab in ${what}`, { skip }, () => {
+		const h = home();
+		paneRecord(h, recorded);
+		const r = run(h, ["--open", h.addr, "my-label"], env);
+		assert.equal(r.code, 0, r.err);
+		assert.equal(r.news.length, 1);
+		assert.deepEqual(r.news[0].slice(1, 6), ["window", "new", "my-label", "-s", want]);
+		assert.ok(r.calls.some((c) => c.includes(`session_id=${want}`) && c.includes("window_id=window:9")));
+		assert.equal(existsSync(join(h.dir, ".local/state/reminders/.rex-open")), false);
+	});
+
+test("a worktree uses the standing Rex session of its repo", { skip }, () => {
+	const h = home();
+	const git = (...a) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: h.dir }).status, 0);
+	git("init", "-q", ".myrepo");
+	git("-C", ".myrepo", "commit", "-q", "--allow-empty", "-m", "x");
+	git("-C", ".myrepo", "worktree", "add", "-q", join(h.dir, "work", "tree"));
+	const reg = join(h.dir, ".pi/agent/post/registry", `${h.addr}.json`);
+	writeFileSync(reg, JSON.stringify({ ...JSON.parse(readFileSync(reg, "utf8")), cwd: join(h.dir, "work", "tree") }));
+	const r = run(h, ["--open", h.addr, "my-label"]);
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.news[0][2], "myrepo");
+});
 
 test("--same-pane resumes in the recorded pane when its shell is at the prompt", { skip }, () => {
 	const h = home();
@@ -251,7 +283,7 @@ for (const [what, env] of [
 	["runs a program", { FAKE_REX_PANE: "nvim" }],
 	["never reaches its prompt", { FAKE_REX_PANE: "bash", FAKE_REX_NO_PROMPT: "1", REMIND_PANE_TRIES: "2" }],
 ])
-	test(`--same-pane types nothing and opens a new Rex session when the pane ${what}`, { skip }, () => {
+	test(`--same-pane types nothing and opens a new tab when the pane ${what}`, { skip }, () => {
 		const h = home();
 		paneRecord(h);
 		const r = run(h, ["--open", h.addr, "my-label", "--same-pane"], env);
