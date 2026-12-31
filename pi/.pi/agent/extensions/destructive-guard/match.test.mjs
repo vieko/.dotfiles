@@ -1,6 +1,5 @@
 // Run: node --test ~/.dotfiles/pi/.pi/agent/extensions/destructive-guard/*.test.mjs
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
 import { test } from "node:test";
 import { checkCommand, checkToolCall } from "./match.mjs";
 
@@ -391,7 +390,7 @@ test("the owner's list: multi-line commands, placeholders, option order and runn
 	for (const c of ok) assert.equal(checkCommand(c), null, c);
 });
 
-// 2026-12 on chaos: 26 of 47 Claude Code hits had one of these three shapes.
+// 2026-12 on chaos: 22 of 47 Claude Code asks were a listing with --prod.
 test("--prod on a Vercel listing is a read", () => {
 	const ok = [
 		"vercel ls battlemox --prod --scope viekoslavia",
@@ -417,78 +416,4 @@ test("--prod on a Vercel listing is a read", () => {
 		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
 	};
 	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
-});
-
-test("source ~/.secrets passes in app-cacahuate, the project it belongs to, and asks elsewhere", () => {
-	const at = (cmd, cwd) => checkCommand(cmd, { cwd })?.rule ?? null;
-	const project = `${homedir()}/dev/app-cacahuate`;
-	const ok = ["source ~/.secrets", "source ~/.secrets 2>/dev/null; arr-api plex /library", ". $HOME/.secrets && ssh nas true"];
-	for (const cmd of ok) for (const cwd of [project, `${project}/scripts`, `${project}-worktrees/12`]) assert.equal(at(cmd, cwd), null, `${cmd} in ${cwd}`);
-	for (const cwd of [undefined, homedir(), `${homedir()}/dev/battlemox`, `${project}-other`]) assert.equal(at("source ~/.secrets", cwd), "secret-read", String(cwd));
-	const gated = [
-		"cat ~/.secrets",
-		"grep KEY ~/.secrets",
-		"source .env.temp",
-		"source ~/.secrets/prod.env",
-		"source ./.secrets",
-		"source ~/.ssh/id_ed25519",
-		// The same command prints or traces what it loaded.
-		"source ~/.secrets; env | grep -i key",
-		"source ~/.secrets && printenv PLEX_TOKEN",
-		"set -x; source ~/.secrets; arr-api plex /library",
-		"source ~/.secrets; set",
-		"source ~/.secrets; export -p",
-		'source ~/.secrets; echo "key=$SYNOLOGY_KEY"',
-		"source ~/.secrets; printf '%s' ${PLEX_TOKEN}",
-		"bash -c 'source ~/.secrets; arr-api plex /library'",
-		"bash -xc 'source ~/.secrets'",
-	];
-	for (const cmd of gated) assert.equal(at(cmd, project), "secret-read", cmd);
-	const quiet = [
-		'source ~/.secrets; echo "exit=$?"',
-		"set -euo pipefail; source ~/.secrets; arr-api plex /library",
-		"source ~/.secrets; export FOO=1; echo done",
-		// A loop variable is not a credential.
-		'source ~/.secrets; for f in a b; do echo $f; printf "%s:%s " $w $n; done',
-		'source ~/.secrets; echo "== native drc_scale=$m in $PWD"',
-	];
-	for (const cmd of quiet) assert.equal(at(cmd, project), null, cmd);
-});
-
-test("a migration with an inline loopback DATABASE_URL passes", () => {
-	const ok = [
-		'DATABASE_URL="postgres://postgres:pw@127.0.0.1:54329/app" DATABASE_URL_UNPOOLED="postgres://postgres:pw@127.0.0.1:54329/app" pnpm db:migrate 2>&1 | tail -8',
-		"DATABASE_URL=postgres://u@localhost:5432/x npx drizzle-kit push",
-		"cd ~/dev/app && DATABASE_URL=postgresql://u:p@[::1]/x timeout 30 pnpm db:migrate",
-		"env DATABASE_URL=postgres://u@localhost/x prisma migrate deploy",
-		"DATABASE_URL=postgres://u@localhost/x PGHOST=127.0.0.1 NODE_ENV=test pnpm db:migrate",
-	];
-	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
-	const gated = [
-		"pnpm db:migrate",
-		"DATABASE_URL=postgres://u@db.example.com/x pnpm db:migrate",
-		"DATABASE_URL=postgres://a@127.0.0.1:54329/x DATABASE_URL_UNPOOLED=postgres://a@other.invalid/x pnpm db:migrate",
-		"DATABASE_URL_UNPOOLED=postgres://u@localhost/x pnpm db:migrate",
-		"DATABASE_URL=$LOCAL_URL pnpm db:migrate",
-		"DATABASE_URL=postgres://$HOST/x pnpm db:migrate",
-		'DATABASE_URL="postgres://u:p w@localhost/x" pnpm db:migrate',
-		"DATABASE_URL=postgres://localhost@db.example.com/x pnpm db:migrate",
-		"DATABASE_URL=postgres://localhost.example.com/x pnpm db:migrate",
-		"export DATABASE_URL=postgres://u@localhost/x; pnpm db:migrate",
-		"DATABASE_URL=postgres://u@localhost/x vercel env run -- pnpm db:migrate",
-		"DATABASE_URL=postgres://u@localhost/x pnpm exec vercel env run -- drizzle-kit push",
-		"NODE_ENV=test pnpm db:migrate",
-		// Another inline value names a remote server.
-		"DATABASE_URL=postgres://u@localhost/x DIRECT_URL=postgres://u@prod.neon.tech/x prisma migrate deploy",
-		"DATABASE_URL=postgres://u@localhost/x POSTGRES_PRISMA_URL=postgres://u@db.example.com/x pnpm db:migrate",
-		"DATABASE_URL=postgres://u@localhost/x PGHOST=db.example.com pnpm db:migrate",
-		"DATABASE_URL=postgres://u@localhost/x?host=db.example.com pnpm db:migrate",
-		"DATABASE_URL=postgres://u@localhost/x drizzle-kit push --config=drizzle.prod.config.ts",
-		"DATABASE_URL=postgres://u@localhost/x prisma migrate deploy --schema prod.prisma",
-		// A script for another shell may run on another machine.
-		"ssh prod bash -c 'DATABASE_URL=postgres://app@localhost/app pnpm db:migrate'",
-		"docker exec api sh -c 'DATABASE_URL=postgres://app@localhost/app pnpm db:migrate'",
-		"echo $(DATABASE_URL=postgres://u@localhost/x pnpm db:migrate)",
-	];
-	for (const cmd of gated) assert.equal(rule(cmd), "db-migrate", cmd);
 });

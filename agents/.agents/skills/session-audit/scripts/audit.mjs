@@ -707,7 +707,9 @@ const claudeGuards = [];
 				continue;
 			}
 			if (d?.decision === "accept") hit.outcome = "approved";
-			else if (d?.decision === "reject") hit.outcome = d.reasonType === "asyncAgent" ? "no-ui" : "declined";
+			// A reject the user did not make is the harness's own: on chaos in 2026-12
+			// every `cu` denial read source "config", reasonType "asyncAgent".
+			else if (d?.decision === "reject") hit.outcome = String(d.source ?? "").startsWith("user") ? "declined" : "no-ui";
 		}
 		const inFile = [...hits.entries()];
 		inFile.forEach(([id, hit], i) => {

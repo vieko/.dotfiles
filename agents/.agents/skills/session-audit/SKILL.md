@@ -175,7 +175,8 @@ converges on pi-reported $ and the repricing note can be dropped.
    unattended sessions need a way to ask. A `never` hit has no hook row
    in the transcript; the script reads it from the tool result. Baseline,
    2026-12 on chaos: 47 asks and 1 block (merge-bypass); 44 asks were
-   `no-ui`, and 26 had a shape the matcher passes since dotfiles#127.
+   `no-ui`, and 22 were Vercel listings the matcher passes since
+   dotfiles#127.
 15. **Time** (since 2026-12-22). Pi records `durationMs` on assistant
    turns and tool results. The section splits wall time into model,
    tools and typed reply gaps under 1 h, by attended (more than 2 user
