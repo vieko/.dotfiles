@@ -23,9 +23,9 @@ window and pane constructs need a Rex terminal, and `summon-familiar.sh
 -P` works in any shell.
 
 tmux stays installed here with its config (the `tmux` stow package,
-restored 2026-12-31) for plain terminal use. It is not a plane: no
-construct script starts it or reads its state, and Rex cannot see agent
-activity inside it.
+restored 2026-12-31) for plain terminal use; `summon` attaches to its
+standing `CHAOS` session. It is not a plane: no construct script starts
+it or reads its state, and Rex cannot see agent activity inside it.
 
 ## Roles
 

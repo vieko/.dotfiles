@@ -523,13 +523,14 @@ nothing else in it.
 
 - Restored: the `tmux` stow package (`tmux.conf`, `readme.md`), stowed on
   chaos only.
-- Not restored: `tmux-start.sh`, `tmux-name-window.sh`,
-  `set-default-session-name.sh`, the `summon` alias, the pi `tmux-status`
-  extension, and the tmux branches of `remind-at.sh`, `/restart`,
-  `op-hydrate` and `keybind-audit.sh`.
+- Also restored, same day: `tmux-start.sh` and the `summon` alias that
+  runs it. The alias is defined on chaos only.
+- Not restored: `tmux-name-window.sh`, `set-default-session-name.sh`,
+  the pi `tmux-status` extension, and the tmux branches of
+  `remind-at.sh`, `/restart`, `op-hydrate` and `keybind-audit.sh`.
 - The config lost what depended on those: the `window-linked` naming
   hook, the `@pi_status` tab marker, and the `prefix + ?` popup (the card
   it showed now lists the Rex keys).
-- "Nothing in the dotfiles starts tmux or reads its state" still holds.
-  Constructs stay Rex only.
+- "Nothing in the dotfiles starts tmux or reads its state" now has one
+  exception: `summon`, run by hand. Constructs stay Rex only.
 

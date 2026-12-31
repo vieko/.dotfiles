@@ -20,6 +20,9 @@ alias lk="lazydocker"
 alias qcd=fcd
 
 # ==> aliases for editors
+# summon: the standing tmux session. chaos only; the tmux package is not
+# stowed elsewhere (docs/rex-assessment.md, 2026-12-31).
+[[ "${HOSTNAME%%.*}" == "chaos" ]] && alias summon="tmux-start.sh"
 alias demons="nvim"
 
 # ==> aliases for wallpapers (Linux/Hyprland only)
