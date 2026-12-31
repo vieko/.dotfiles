@@ -514,3 +514,22 @@ What this changes in the rules above:
 Not done here: the tmux binary is still installed (Homebrew), and each
 machine keeps its old plugin clones and the `~/.config/tmux` link until
 they are removed by hand.
+
+## 2026-12-31: the tmux package is back, for chaos only
+
+Decision (Vieko): keep tmux and its configuration on chaos. phyrexia
+stays without it. This reverses one item of the 2026-12-19 entry and
+nothing else in it.
+
+- Restored: the `tmux` stow package (`tmux.conf`, `readme.md`), stowed on
+  chaos only.
+- Not restored: `tmux-start.sh`, `tmux-name-window.sh`,
+  `set-default-session-name.sh`, the `summon` alias, the pi `tmux-status`
+  extension, and the tmux branches of `remind-at.sh`, `/restart`,
+  `op-hydrate` and `keybind-audit.sh`.
+- The config lost what depended on those: the `window-linked` naming
+  hook, the `@pi_status` tab marker, and the `prefix + ?` popup (the card
+  it showed now lists the Rex keys).
+- "Nothing in the dotfiles starts tmux or reads its state" still holds.
+  Constructs stay Rex only.
+
