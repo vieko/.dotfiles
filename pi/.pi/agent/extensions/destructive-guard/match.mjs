@@ -20,7 +20,7 @@
  * Matching looks at command position only, so a commit message, an echo, or a
  * heredoc body that mentions `git push --force` does not match.
  *
- * Three shapes pass on purpose (2026-12 on chaos: 27 of 47 Claude Code hits):
+ * Three shapes pass on purpose (2026-12 on chaos: 26 of 47 Claude Code hits):
  * `--prod` on a Vercel listing, `source ~/.secrets` inside app-cacahuate, and
  * a migration whose inline DATABASE_URL is a loopback address. See the comment
  * at each rule.
@@ -72,6 +72,8 @@ const VERCEL_FLAG_GROUPS = new Set(["targeting", "rules", "targets", "segments",
 const VERCEL_READS = new Set(["list", "ls", "inspect", "get"]);
 // On these `--prod` filters or labels a read: vercel ls <project> --prod.
 const VERCEL_PROD_READS = new Set(["ls", "list", "inspect", "logs"]);
+// Options that may stand before the subcommand and take no value.
+const VERCEL_BOOL_OPTS = new Set(["--prod", "--production", "--debug", "-d", "--no-color"]);
 const VERCEL_REMOVE = ["rm", "remove", "delete"];
 const VERCEL_RESOURCE_WRITES = new Map([
 	["project", new Set([...VERCEL_REMOVE, "pause", "unpause"])],
@@ -95,8 +97,9 @@ const SECRET_PATHS = [
 ];
 
 // ~/.secrets belongs to app-cacahuate's homelab scripts (~/.pi/agent/AGENTS.md,
-// "Secrets"). Sourcing it there loads variables and prints nothing; anywhere
-// else, and for every other credential file, `source` still asks.
+// "Secrets"). Sourcing it there loads variables and prints nothing, unless the
+// same command prints them (printsVariables). Anywhere else, and for every
+// other credential file, `source` still asks.
 const SECRETS_FILE = `${HOME}/.secrets`;
 const SECRETS_PROJECT = new RegExp(`^${HOME}/dev/app-cacahuate(-worktrees)?(/|$)`);
 
@@ -233,17 +236,72 @@ function words(seg, env) {
 /**
  * A migration aimed at this machine: the command sets DATABASE_URL inline
  * (`DATABASE_URL=postgres://…@127.0.0.1:5432/app pnpm db:migrate`) and every
- * database URL it sets has a loopback host. A variable, a quoted value the
- * matcher cannot read, or one remote URL keeps the gate. A script that takes
- * its URL from another variable or its own env file still gets past this:
- * accident guard, not a boundary.
+ * server it names inline is a loopback address. That covers each database
+ * variable, each value that is a URL (DIRECT_URL, POSTGRES_PRISMA_URL) and
+ * each *HOST variable (PGHOST). The gate stays for a variable, a quoted value
+ * the matcher cannot read, a `host=` parameter, one remote value, or a
+ * --url, --config or --schema argument.
+ *
+ * Two cases still get past this, because the matcher cannot see them: a port
+ * forwarded from loopback to a remote database (an SSH tunnel, a cloud SQL
+ * proxy), and a script that reads its URL from its own env file under another
+ * name. Accident guard, not a boundary.
+ * @param {string[]} w    the command's words
  * @param {string[]} env  inline assignments, as words() collects them
  */
-function localDatabase(env) {
-	const urls = env.map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]).filter(([k]) => DB_URL_VAR.test(k));
-	if (!urls.some(([k]) => k === "DATABASE_URL")) return false;
+function localDatabase(w, env) {
+	if (w.some((x) => /^--(url|config|schema)(=|$)/.test(x))) return false;
+	const pairs = env.map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]);
+	if (!pairs.some(([k]) => k === "DATABASE_URL")) return false;
 	const host = (v) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^:/?#]+)/i.exec(v)?.[1] ?? "";
-	return urls.every(([, v]) => LOOPBACK.test(host(v)));
+	const servers = pairs.filter(([k, v]) => DB_URL_VAR.test(k) || v.includes("://") || /(HOST|HOSTADDR|_URL|_URI|_DSN)$/.test(k));
+	return servers.every(([k, v]) => !/[?&]host(addr)?=/i.test(v) && LOOPBACK.test(v.includes("://") || DB_URL_VAR.test(k) ? host(v) : v));
+}
+
+/** `source ~/.secrets` and nothing else from a credential path. */
+function sourcesSecretsFile(w) {
+	if (w[0] !== "source" && w[0] !== ".") return false;
+	const secrets = w.slice(1).map((a) => a.replace(/^[<>]+/, "")).filter(isSecretPath);
+	return secrets.length > 0 && secrets.every((p) => expandHome(p) === SECRETS_FILE);
+}
+
+/**
+ * The command prints or traces shell variables: env, printenv, a bare set,
+ * export or declare, -p on those, set -x, bash -x, or an echo or printf of a
+ * variable named like a credential ($PLEX_TOKEN, $SYNOLOGY_KEY). After
+ * `source ~/.secrets` in the same command, that puts the values in the
+ * transcript. The name test is a guess: scripts echo loop variables all the
+ * time, and the matcher does not read the file to learn its names. A secret
+ * under another name, or copied to one (`T=$PLEX_TOKEN; echo $T`), gets past.
+ * @param {string} text   the command before quoted strings are blanked
+ * @param {string[]} segs its simple commands
+ */
+function printsVariables(text, segs) {
+	if (/(^|[\s;&|(])(echo|printf)\b[^\n;&|]*\$\{?\w*(KEY|TOKEN|SECRET|PASS|CRED|AUTH)/i.test(text)) return true;
+	return segs.some((seg) => {
+		const [p, ...a] = words(seg);
+		if (p === undefined) return /(^|\s)env$/.test(seg.trim()); // `env` alone: words() takes it for a wrapper
+		if (p === "printenv" || p === "compgen") return true;
+		if (p === "set") return !a.length || a.some((x) => /^-[a-zA-Z]*[xv]/.test(x) || x === "xtrace" || x === "verbose");
+		if (["export", "declare", "typeset", "readonly"].includes(p)) return !a.length || a.some((x) => /^-[a-zA-Z]*p/.test(x));
+		if (SHELLS.has(p)) return a.some((x) => /^-[a-zA-Z]*x/.test(x));
+		return false;
+	});
+}
+
+/**
+ * `vercel ls … --prod`: a listing subcommand that comes first, after global
+ * options only. An option this does not know ends it, so the value of a deploy
+ * option cannot pass for the subcommand (`vercel --prod --name logs` deploys).
+ */
+function vercelProdRead(w) {
+	let i = 1;
+	while (i < w.length && w[i].startsWith("-")) {
+		if (VERCEL_VALUE_OPTS.has(w[i])) i += 2;
+		else if (VERCEL_BOOL_OPTS.has(w[i]) || VERCEL_VALUE_OPTS.has(w[i].split("=")[0])) i += 1;
+		else return false;
+	}
+	return VERCEL_PROD_READS.has(w[i]);
 }
 
 /** git subcommand and its arguments, skipping global options like -C <path>. */
@@ -436,7 +494,7 @@ function checkWords(w, raw, opts = {}) {
 		if (sub === "api" && ghApiWrites(w))
 			return { tier: "confirm", rule: "vercel-api", reason: "this changes the Vercel project through its API" };
 		const deploys = new Set(["deploy", "promote", "rollback", "redeploy"]);
-		const prod = (w.includes("--prod") || w.includes("--production")) && !VERCEL_PROD_READS.has(sub);
+		const prod = (w.includes("--prod") || w.includes("--production")) && !vercelProdRead(w);
 		if (sub === undefined || deploys.has(sub) || prod)
 			return { tier: "confirm", rule: "vercel-deploy", reason: "this deploys or changes a live deployment" };
 		return null;
@@ -494,11 +552,7 @@ function checkWords(w, raw, opts = {}) {
 
 	// Reading a credential file through the shell. ls/stat/test only look.
 	if (!["ls", "stat", "test", "[", "chmod", "file"].includes(prog)) {
-		const loads = (prog === "source" || prog === ".") && SECRETS_PROJECT.test(opts.cwd ?? "");
-		const secret = w.slice(1).find((a) => {
-			const p = a.replace(/^[<>]+/, "");
-			return isSecretPath(p) && !(loads && expandHome(p) === SECRETS_FILE);
-		});
+		const secret = w.slice(1).find((a) => isSecretPath(a.replace(/^[<>]+/, "")));
 		if (secret) return { tier: "confirm", rule: "secret-read", reason: `${secret} is a credential; its contents would land in the transcript` };
 	}
 
@@ -533,13 +587,19 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	}
 	/** @type {Hit | null} */
 	let best = null;
-	for (const seg of segments(blanked)) {
+	const segs = segments(blanked);
+	// Both exemptions hold for the command as written only. A script handed to
+	// `bash -c` or `$(…)` (depth > 0) may run on another host or in a container,
+	// where loopback is that machine's database.
+	const sourceOk = depth === 0 && SECRETS_PROJECT.test(opts.cwd ?? "") && !printsVariables(stripped, segs);
+	for (const seg of segs) {
 		const env = [];
 		const w = words(seg, env);
 		if (SHELLS.has(w[0]) && !writerScript(w)) continue; // its -c script is checked via `inner`
 		let hit = checkWords(w, seg, opts);
 		// `vercel env run` injects the project's own DATABASE_URL over the inline one.
-		if (hit?.rule === "db-migrate" && !w.some((x) => /^(vercel|vc)(@|$)/.test(x)) && localDatabase(env)) hit = null;
+		if (hit?.rule === "db-migrate" && depth === 0 && !w.some((x) => /^(vercel|vc)(@|$)/.test(x)) && localDatabase(w, env)) hit = null;
+		if (hit?.rule === "secret-read" && sourceOk && sourcesSecretsFile(w)) hit = null;
 		if (hit && (!best || hit.tier === "never")) best = hit;
 		if (best?.tier === "never") return best;
 	}

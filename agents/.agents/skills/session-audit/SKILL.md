@@ -172,8 +172,10 @@ converges on pi-reported $ and the repricing note can be dropped.
    session or a background agent, which Claude Code turns into a denial
    the user never sees. Many `no-ui` hits on one rule mean the rule
    matches commands that do not need a yes (fix the matcher), or that
-   unattended sessions need a way to ask. Baseline, 2026-12 on chaos: 47
-   hits, 44 `no-ui`, 27 of them shapes the matcher now passes.
+   unattended sessions need a way to ask. A `never` hit has no hook row
+   in the transcript; the script reads it from the tool result. Baseline,
+   2026-12 on chaos: 47 asks and 1 block (merge-bypass); 44 asks were
+   `no-ui`, and 26 had a shape the matcher passes since dotfiles#127.
 15. **Time** (since 2026-12-22). Pi records `durationMs` on assistant
    turns and tool results. The section splits wall time into model,
    tools and typed reply gaps under 1 h, by attended (more than 2 user

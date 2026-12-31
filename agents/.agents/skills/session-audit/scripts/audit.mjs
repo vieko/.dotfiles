@@ -618,11 +618,13 @@ let clustered = 0;
 for (let i = 0; i < un.length; i++) if (un.some((o, j) => j !== i && o.dir + o.when !== un[i].dir + un[i].when && Math.abs(o.ts - un[i].ts) < 180_000 && o.dir !== un[i].dir)) clustered++;
 
 // ---- Claude Code guard hits ----
-// Claude Code writes no `guard` entry. The PreToolUse hook's answer is an
-// `attachment` row (hook_success; stdout is the hook's JSON) and the tool
-// result row after it says what the harness did with that answer. Outcomes
-// use the Pi names. `no-ui` is an ask nobody could answer: a `cu` session
-// (denyInsteadOfPrompting) or a background agent, where Claude Code denies.
+// Claude Code writes no `guard` entry. A hook "ask" is an `attachment` row
+// (hook_success; stdout is the hook's JSON) and the tool result row after it
+// says what the harness did with it. A hook "deny" has no attachment row:
+// only the tool result, with `permissionDecision.source` "hook" and the
+// guard's reason as its text. Outcomes use the Pi names. `no-ui` is an ask
+// nobody could answer: a `cu` session (denyInsteadOfPrompting) or a
+// background agent, where Claude Code denies.
 const claudeGuards = [];
 {
 	const claudeRoot = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
@@ -649,11 +651,26 @@ const claudeGuards = [];
 		} catch {
 			continue;
 		}
-		if (buf.indexOf("hookSpecificOutput") < 0) continue;
+		if (buf.indexOf("destructive-guard (") < 0) continue;
 		const lines = buf.toString("utf8").split("\n");
 		const dir = p.slice(claudeRoot.length + 1).split("/")[0].replace(/^-(?:home|Users)-[^-]+-/, "");
 		const hits = new Map();
+		const neverOutcome = (reason) => (reason.includes("Never run by an agent here") ? "blocked" : "hint");
 		for (const line of lines) {
+			if (line.includes('"source":"hook"') && line.includes("destructive-guard (")) {
+				let e;
+				try {
+					e = JSON.parse(line);
+				} catch {
+					continue;
+				}
+				const c = e.message?.content?.[0];
+				const text = textOf(c?.content);
+				const m = /^PreToolUse:(\w+) hook error: destructive-guard \(([a-z-]+)\)/.exec(text);
+				if (e.type !== "user" || e.permissionDecision?.source !== "hook" || !m || !c.tool_use_id || hits.has(c.tool_use_id)) continue;
+				hits.set(c.tool_use_id, { ts: new Date(e.timestamp).getTime(), dir, rule: m[2], tier: "never", tool: m[1], outcome: neverOutcome(text), subagent: p.includes("/subagents/") });
+				continue;
+			}
 			// Unescaped, so a row that only quotes a hook answer in its text does not match.
 			if (!line.includes('"hookEvent":"PreToolUse"')) continue;
 			let e, h;
@@ -673,7 +690,7 @@ const claudeGuards = [];
 				rule: m[1],
 				tier: never ? "never" : "confirm",
 				tool: String(e.attachment.hookName ?? "").replace(/^PreToolUse:/, "") || "?",
-				outcome: never ? (h.permissionDecisionReason.includes("Never run by an agent here") ? "blocked" : "hint") : "unknown",
+				outcome: never ? neverOutcome(h.permissionDecisionReason) : "unknown",
 				subagent: p.includes("/subagents/"),
 			});
 		}
