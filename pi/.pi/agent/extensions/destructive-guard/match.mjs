@@ -20,6 +20,9 @@
  * Matching looks at command position only, so a commit message, an echo, or a
  * heredoc body that mentions `git push --force` does not match.
  *
+ * `--prod` on a Vercel listing (`vercel ls <project> --prod`) is a read and
+ * passes: 22 of the 47 Claude Code asks on chaos in 2026-12 were that.
+ *
  * `vercel env pull` and `vercel pull` are allowed (dotfiles 8c27705: keyless
  * dev and Vercel Connect need the linked project's OIDC token).
  *
@@ -65,6 +68,10 @@ const VERCEL_VALUE_OPTS = new Set(["--scope", "-S", "--team", "-T", "--cwd", "--
 const VERCEL_FLAG_WRITES = new Set(["create", "set", "update", "split", "rollout", "delete", "rm", "remove", "archive", "unarchive", "disable", "enable"]);
 const VERCEL_FLAG_GROUPS = new Set(["targeting", "rules", "targets", "segments", "entities", "labels", "sdk-keys", "connections"]);
 const VERCEL_READS = new Set(["list", "ls", "inspect", "get"]);
+// On these `--prod` filters or labels a read: vercel ls <project> --prod.
+const VERCEL_PROD_READS = new Set(["ls", "list", "inspect", "logs"]);
+// Options that may stand before the subcommand and take no value.
+const VERCEL_BOOL_OPTS = new Set(["--prod", "--production", "--debug", "-d", "--no-color"]);
 const VERCEL_REMOVE = ["rm", "remove", "delete"];
 const VERCEL_RESOURCE_WRITES = new Map([
 	["project", new Set([...VERCEL_REMOVE, "pause", "unpause"])],
@@ -204,6 +211,21 @@ function words(seg) {
 	// A path to a binary counts as the binary: /opt/homebrew/bin/git -> git.
 	if (w.length) w[0] = w[0].replace(/^.*\//, "");
 	return w;
+}
+
+/**
+ * `vercel ls … --prod`: a listing subcommand that comes first, after global
+ * options only. An option this does not know ends it, so the value of a deploy
+ * option cannot pass for the subcommand (`vercel --prod --name logs` deploys).
+ */
+function vercelProdRead(w) {
+	let i = 1;
+	while (i < w.length && w[i].startsWith("-")) {
+		if (VERCEL_VALUE_OPTS.has(w[i])) i += 2;
+		else if (VERCEL_BOOL_OPTS.has(w[i]) || VERCEL_VALUE_OPTS.has(w[i].split("=")[0])) i += 1;
+		else return false;
+	}
+	return VERCEL_PROD_READS.has(w[i]);
 }
 
 /** git subcommand and its arguments, skipping global options like -C <path>. */
@@ -396,7 +418,8 @@ function checkWords(w, raw, opts = {}) {
 		if (sub === "api" && ghApiWrites(w))
 			return { tier: "confirm", rule: "vercel-api", reason: "this changes the Vercel project through its API" };
 		const deploys = new Set(["deploy", "promote", "rollback", "redeploy"]);
-		if (sub === undefined || deploys.has(sub) || w.includes("--prod") || w.includes("--production"))
+		const prod = (w.includes("--prod") || w.includes("--production")) && !vercelProdRead(w);
+		if (sub === undefined || deploys.has(sub) || prod)
 			return { tier: "confirm", rule: "vercel-deploy", reason: "this deploys or changes a live deployment" };
 		return null;
 	}

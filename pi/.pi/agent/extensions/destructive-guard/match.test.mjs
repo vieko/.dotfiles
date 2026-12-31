@@ -389,3 +389,31 @@ test("the owner's list: multi-line commands, placeholders, option order and runn
 	];
 	for (const c of ok) assert.equal(checkCommand(c), null, c);
 });
+
+// 2026-12 on chaos: 22 of 47 Claude Code asks were a listing with --prod.
+test("--prod on a Vercel listing is a read", () => {
+	const ok = [
+		"vercel ls battlemox --prod --scope viekoslavia",
+		"timeout 40 vercel ls battlemox --scope viekoslavia --prod 2>&1 | head -12",
+		"vercel list --production",
+		"vercel --prod ls",
+		"vercel --scope viekoslavia ls --prod",
+		"vercel --scope=viekoslavia --debug list --prod",
+		"npx vercel ls --prod",
+		"vercel inspect dpl_123 --prod",
+		"deps=$(vercel ls battlemox --prod --json 2>/dev/null | jq -r '.deployments[].url')",
+	];
+	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
+	const gated = {
+		"vercel deploy --prod": "vercel-deploy",
+		"vercel ls --prod && vercel --prod": "vercel-deploy",
+		"vercel redeploy https://x.vercel.app --target production": "vercel-deploy",
+		"vercel build --prod": "vercel-deploy",
+		// The value of a deploy option is not the subcommand.
+		"vercel --prod --name logs": "vercel-deploy",
+		"vercel --prod -m list": "vercel-deploy",
+		"vercel --target production --prod ls": "vercel-deploy",
+		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
+	};
+	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
+});

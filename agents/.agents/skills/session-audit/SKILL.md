@@ -165,8 +165,18 @@ converges on pi-reported $ and the repricing note can be dropped.
    hint text. A rule with zero hits for a month is a removal candidate.
    When the Corrections list shows the same yes/no rule broken twice,
    propose it as a CI step or a house rule (dotfiles `AGENTS.md`, "Rules
-   as checks"), not as more AGENTS.md text. Claude Code hits are not
-   logged.
+   as checks"), not as more AGENTS.md text.
+   The **Claude Code** subsection reads the hook's answers from
+   `~/.claude/projects/**` (the transcripts Claude Code still keeps), with
+   the same outcome names. Read `no-ui` first: a `confirm` hit in a `cu`
+   session or a background agent, which Claude Code turns into a denial
+   the user never sees. Many `no-ui` hits on one rule mean the rule
+   matches commands that do not need a yes (fix the matcher), or that
+   unattended sessions need a way to ask. A `never` hit has no hook row
+   in the transcript; the script reads it from the tool result. Baseline,
+   2026-12 on chaos: 47 asks and 1 block (merge-bypass); 44 asks were
+   `no-ui`, and 22 were Vercel listings the matcher passes since
+   dotfiles#127.
 15. **Time** (since 2026-12-22). Pi records `durationMs` on assistant
    turns and tool results. The section splits wall time into model,
    tools and typed reply gaps under 1 h, by attended (more than 2 user
