@@ -13,7 +13,7 @@
 # show dim, and a later prompt shows the new ones. [..] means not known yet.
 # nodejs is red when .nvmrc or .node-version asks for another version.
 #
-# .bashrc calls __prompt_init. To use starship: export DOTFILES_PROMPT=starship
+# .bashrc calls __prompt_init.
 
 # `git status` for repo $1 as one line of symbols.
 __prompt_git_symbols() {

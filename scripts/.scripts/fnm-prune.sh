@@ -4,7 +4,7 @@
 # Every `fnm env` creates <state>/fnm_multishells/<pid>_<ms> and fnm never
 # removes it (the pid is fnm's own, short-lived, so it says nothing about
 # whether the shell still lives). Unpruned, the dir reached 180k+ entries and
-# cold `node --version` lookups exceeded starship's command_timeout.
+# cold `node --version` lookups took over a second.
 #
 # An entry is removed only when it is older than 7 days AND no running
 # process of this user has it in FNM_MULTISHELL_PATH. Usage:

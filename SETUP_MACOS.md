@@ -45,7 +45,6 @@ brew install \
   btop \
   lazygit \
   yazi \
-  starship \
   neovim \
   kitty \
   ghostty \
@@ -116,7 +115,6 @@ stow bash
 stow git
 stow kitty
 stow nvim
-stow starship
 stow bat
 stow btop
 stow lazygit
@@ -418,7 +416,6 @@ command -v sketchybar && echo "✓ sketchybar"
 command -v aerospace && echo "✓ aerospace"
 command -v zoxide && echo "✓ zoxide"
 command -v fzf && echo "✓ fzf"
-command -v starship && echo "✓ starship"
 command -v gh && echo "✓ gh"
 ```
 
@@ -555,7 +552,7 @@ git log --show-signature -1
 | **Neovim** | `~/.config/nvim/` | Editor configuration |
 | **Kitty** | `~/.config/kitty/kitty.conf` | Terminal emulator |
 | **Ghostty** | `~/.config/ghostty/config` | Terminal emulator |
-| **Starship** | `~/.config/starship.toml` | Shell prompt |
+| **Prompt** | `~/.bash_prompt` | Shell prompt |
 | **AeroSpace** | `~/.config/aerospace/aerospace.toml` | Window manager |
 | **SketchyBar** | `~/.config/sketchybar/sketchybarrc` | Status bar |
 | **Karabiner** | `~/.config/karabiner/karabiner.json` | Keyboard remapping |
