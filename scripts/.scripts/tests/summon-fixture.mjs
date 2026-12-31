@@ -109,7 +109,7 @@ export function fixture(t) {
 
 	function run(command, args, { cwd = home, env: overrides = {} } = {}) {
 		const r = spawnSync(command, args, {
-			cwd, env: { ...env, ...overrides }, encoding: "utf8", input: "", timeout: 10_000,
+			cwd, env: { ...env, ...overrides }, encoding: "utf8", input: "", timeout: 60_000, // a program start can take 0.26 s on PHYREXIA
 			// The nohup child inherits fd 3, even though its stdout/stderr go to
 			// the log. Wait for EOF there before reading its recorded invocation.
 			stdio: ["pipe", "pipe", "pipe", "pipe"],

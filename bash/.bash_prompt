@@ -1,2 +1,195 @@
-# This file is intentionally left empty as you're using starship for your prompt.
-# If you want to customize your prompt without starship in the future, you can add the customizations here.
+#!/usr/bin/env bash
+
+# The prompt, in bash builtins only: it starts no program in the foreground.
+# On PHYREXIA each program start can take 0.26 s, which made a starship prompt
+# take 2 s in a git repo (2026-12-30).
+#
+#   ▲ gtm/apps/web on git main [$!?>] via nodejs v24.21.0 took 5s
+#   >
+#
+# Git symbols: = conflict, $ stash, x deleted, r renamed, ! modified, + staged,
+# ? untracked, > ahead, < behind. `git status` runs in the background. The
+# prompt waits up to 50 ms for it. When git is slower, the last known symbols
+# show dim, and a later prompt shows the new ones. [..] means not known yet.
+# nodejs is red when .nvmrc or .node-version asks for another version.
+#
+# .bashrc calls __prompt_init. To use starship: export DOTFILES_PROMPT=starship
+
+# `git status` for repo $1 as one line of symbols.
+__prompt_git_symbols() {
+    local out type xy rest conflict='' stash='' deleted='' renamed='' modified='' staged='' untracked='' sync=''
+    out=$(git --no-optional-locks -C "$1" status --porcelain=v2 --branch --show-stash \
+        --ignore-submodules=all 2>/dev/null) || return 1
+    while read -r type xy rest; do
+        case $type in
+            '#')
+                case $xy in
+                    stash) stash='$' ;;
+                    branch.ab)
+                        [[ $rest == +0\ * ]] || sync='>'
+                        [[ $rest == *\ -0 ]] || {
+                            [[ $sync ]] && sync='<>' || sync='<'
+                        }
+                        ;;
+                esac
+                ;;
+            1 | 2)
+                [[ $xy == *D* ]] && deleted=x
+                [[ $xy == *R* ]] && renamed=r
+                [[ $xy == ?[MT] ]] && modified='!'
+                [[ $xy == [MAT]? ]] && staged=+
+                ;;
+            u) conflict='=' ;;
+            '?') untracked='?' ;;
+        esac
+    done <<<"$out"
+    printf '%s\n' "$conflict$stash$deleted$renamed$modified$staged$untracked$sync"
+}
+
+# Sets __prompt_symbols and __prompt_fresh for repo $1. All shells in a repo
+# share its state file, and only one `git status` runs per repo at a time.
+__prompt_git_status() {
+    local state="$__prompt_dir/${1//\//%}" pid='' started=0 line=''
+    __prompt_symbols='..' __prompt_fresh=''
+    [[ $__prompt_dir ]] || return
+    { read -r pid started <"$state.pid"; } 2>/dev/null
+    # After a minute, start again: git hangs, or another process has that pid.
+    if [[ ! $pid ]] || ((EPOCHSECONDS - started > 60)) || ! kill -0 "$pid" 2>/dev/null; then
+        # In a subshell, so the background job does not change the user's $!.
+        line=$(
+            exec 2>/dev/null {fd}< <(
+                trap '' HUP PIPE
+                echo "$BASHPID $EPOCHSECONDS" >"$state.pid"
+                symbols=$(__prompt_git_symbols "$1") || symbols='..'
+                printf '%s\n' "$symbols" >"$state"
+                : >"$state.pid"
+                printf '[%s\n' "$symbols" # the [ makes "clean" not empty
+            )
+            read -r -t 0.05 -u "$fd" symbols && printf '%s' "$symbols"
+        )
+        if [[ $line ]]; then
+            __prompt_symbols=${line#[} __prompt_fresh=1
+            return
+        fi
+    fi
+    # An empty or half-written file fails the read and stays "not known".
+    { read -r line <"$state"; } 2>/dev/null && __prompt_symbols=$line
+}
+
+# Sets __prompt_branch and __prompt_state from the files in git dir $1.
+__prompt_git_head() {
+    local head=''
+    __prompt_branch='' __prompt_state=''
+    { read -r head <"$1/HEAD"; } 2>/dev/null
+    case $head in
+        'ref: refs/heads/'*) __prompt_branch=${head#ref: refs/heads/} ;;
+        ?*) __prompt_branch="HEAD (${head:0:7})" ;;
+    esac
+    if [[ -d $1/rebase-merge || -d $1/rebase-apply ]]; then __prompt_state=REBASING
+    elif [[ -f $1/MERGE_HEAD ]]; then __prompt_state=MERGING
+    elif [[ -f $1/CHERRY_PICK_HEAD ]]; then __prompt_state=CHERRY-PICKING
+    elif [[ -f $1/REVERT_HEAD ]]; then __prompt_state=REVERTING
+    elif [[ -f $1/BISECT_LOG ]]; then __prompt_state=BISECTING
+    fi
+}
+
+# Sets __prompt_node and __prompt_node_ok. fnm keeps each version in a folder
+# named for it, so the real path of the active `node` has the version.
+__prompt_node_version() {
+    local bin want='' file
+    __prompt_node='' __prompt_node_ok=1
+    [[ -f package.json || -f .nvmrc || -f .node-version ]] || return
+    bin=$(type -P node) || return
+    bin=$(builtin cd -P "${bin%/*}" 2>/dev/null && printf '%s' "$PWD")
+    [[ $bin == */node-versions/v* ]] || return
+    __prompt_node=${bin##*/node-versions/}
+    __prompt_node=${__prompt_node%%/*}
+    for file in .node-version .nvmrc; do
+        [[ -f $file ]] && read -r want <"$file"
+    done
+    want=${want%$'\r'} want=${want#v}
+    [[ $want != [0-9]* || $__prompt_node. == "v$want."* ]] || __prompt_node_ok=''
+}
+
+# Sets __prompt_path: from the repo root $1, or from ~, at most 3 folders.
+__prompt_short_path() {
+    local path=$PWD
+    if [[ $1 ]]; then path=${1##*/}${PWD#"$1"}
+    elif [[ $path == "$HOME" ]]; then path='~'
+    elif [[ $path == "$HOME"/* ]]; then path="~${path#"$HOME"}"
+    fi
+    while [[ $path == ?*/*/*/* ]]; do path=${path#*/}; done
+    __prompt_path=${path//[[:cntrl:]]/?}
+}
+
+__prompt() {
+    __prompt_exit=$?
+    local root=$PWD gitdir='' ps seconds=0
+    local off='\[\e[0m\]' dim='\[\e[2m\]' red='\[\e[1;31m\]' green='\[\e[1;32m\]' yellow='\[\e[1;33m\]'
+    local purple='\[\e[1;35m\]' cyan='\[\e[1;36m\]' white='\[\e[1;37m\]'
+
+    if [[ $__prompt_start ]]; then
+        seconds=$(((${EPOCHREALTIME/[.,]/} - __prompt_start) / 1000000))
+        __prompt_start=''
+    fi
+
+    while [[ $root && ! -e $root/.git ]]; do root=${root%/*}; done
+    if [[ $root ]]; then
+        gitdir=$root/.git
+        if [[ -f $gitdir ]]; then # a worktree or a submodule
+            read -r gitdir <"$gitdir"
+            gitdir=${gitdir#gitdir: }
+            [[ $gitdir == /* ]] || gitdir=$root/$gitdir
+        fi
+    fi
+
+    # Names go in as variables, not text: bash runs a $(...) in PS1 itself,
+    # and a branch can have that name.
+    __prompt_short_path "$root"
+    ps="\n$white$__prompt_os$off "
+    [[ $SSH_CONNECTION ]] && ps+="${yellow}ssh \u@\h$off in "
+    ps+="$cyan\${__prompt_path}$off "
+    [[ -w $PWD ]] || ps+="${red}ro$off "
+
+    if [[ $gitdir ]]; then
+        __prompt_git_head "$gitdir"
+        __prompt_git_status "$root"
+        ps+="on ${purple}git \${__prompt_branch}$off "
+        [[ $__prompt_state ]] && ps+="$yellow($__prompt_state)$off "
+        if [[ $__prompt_symbols ]]; then
+            [[ $__prompt_fresh ]] && ps+=$red || ps+=$dim
+            ps+="[\${__prompt_symbols}]$off "
+        fi
+    fi
+
+    __prompt_node_version
+    if [[ $__prompt_node ]]; then
+        [[ $__prompt_node_ok ]] && ps+="via $green" || ps+="via $red"
+        ps+="nodejs \${__prompt_node}$off "
+    fi
+
+    if ((seconds >= 3600)); then ps+="took $yellow$((seconds / 3600))h$((seconds % 3600 / 60))m$off "
+    elif ((seconds >= 60)); then ps+="took $yellow$((seconds / 60))m$((seconds % 60))s$off "
+    elif ((seconds >= 2)); then ps+="took $yellow${seconds}s$off "
+    fi
+
+    ((__prompt_exit == 0)) && ps+="\n$green>$off " || ps+="\n${red}x$off "
+    PS1=$ps
+}
+
+__prompt_init() {
+    [[ $OSTYPE == darwin* ]] && __prompt_os='▲' || __prompt_os='♜'
+    __prompt_start=''
+    # Private folder for the git state files; without one, symbols stay [..].
+    __prompt_dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
+    __prompt_dir="${__prompt_dir%/}/bash-prompt-$UID"
+    [[ -d $__prompt_dir ]] || mkdir -m 700 "$__prompt_dir" 2>/dev/null
+    [[ -d $__prompt_dir && -O $__prompt_dir && ! -L $__prompt_dir ]] || __prompt_dir=''
+    # PS0 is expanded just before a command runs. This stores the time there
+    # and prints nothing.
+    if [[ $EPOCHREALTIME && $PS0 != *__prompt_start* ]]; then
+        PS0='${__prompt_start:$((__prompt_start=${EPOCHREALTIME/[.,]/},0)):0}'"$PS0"
+    fi
+    # First, so that $? is still the user's.
+    [[ $PROMPT_COMMAND == *__prompt* ]] || PROMPT_COMMAND="__prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+}

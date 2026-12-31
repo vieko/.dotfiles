@@ -6,7 +6,7 @@
 #
 #   always       destructive-guard, tab-title, lookup-batch, session-audit, golem-lane,
 #                construct-term, summon-golem, summon-familiar, pr-merge,
-#                slack-pr-mark, familiar-remote and remind-at unit tests
+#                slack-pr-mark, familiar-remote, bash-prompt and remind-at unit tests
 #                (remind-at: macOS only, skipped elsewhere);
 #                every summon-mutants.mjs entry still matches its script
 #                (the full run takes minutes: summon-mutants.yml);
@@ -81,6 +81,7 @@ step "summon mutants match" node scripts/.scripts/tests/summon-mutants.mjs --sta
 step "pr-merge tests" node --test scripts/.scripts/tests/pr-merge.test.mjs
 step "slack-pr-mark tests" node --test scripts/.scripts/tests/slack-pr-mark.test.mjs
 step "familiar-remote tests" node --test scripts/familiar-remote/test/*.test.mjs
+step "bash-prompt tests" node --test scripts/.scripts/tests/bash-prompt.test.mjs
 step "remind-at tests" node --test scripts/.scripts/tests/remind-at.test.mjs
 step "verbs.json sync" node agents/.agents/scripts/sync-verbs.mjs --check
 if [[ -n "${CI:-}" ]] || command -v shellcheck >/dev/null; then
