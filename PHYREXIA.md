@@ -177,6 +177,12 @@ tab: "Session lexicon" in the global `AGENTS.md`.
   `5.78.100.55`). The symptom when it is off is `400 invalid_grant: ip
   restricted`. Check with `curl -4 ifconfig.me` before you dispatch work
   that reads SFDC. Turning it on is the user's action, not an agent's.
+- **Program starts are slow** (about 0.26 s each since 2026-12-30;
+  security software is the suspect). The dotfiles pre-push checks take
+  8-10 minutes and time out, so push a dotfiles feature branch with
+  `--no-verify` and merge only when CI is green. Pushes to `main` still
+  run the checks. Remove this rule when `time /usr/bin/true` is back to a
+  few milliseconds.
 - **Keyboard chords are layered.** Read `docs/keybindings.md` and run
   `~/.scripts/keybind-audit.sh` before you bind one.
 

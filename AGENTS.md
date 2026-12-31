@@ -20,7 +20,7 @@ Primary packages by platform. The repo also holds many smaller single-purpose
 packages not listed here (e.g. `aws`, `gh`, `gnupg`, `cargo`, `zed`, `picom`,
 `tofi`, GTK/Qt theming); stow what you need.
 
-**Cross-platform packages:** bash, git, kitty, ghostty, nvim, starship, bat, btop, lazygit, yazi, assets, claude, pi, opencode, fx, agents, slack
+**Cross-platform packages:** bash, git, kitty, ghostty, nvim, bat, btop, lazygit, yazi, assets, claude, pi, opencode, fx, agents, slack
 **macOS-only:** macos, macos-keyboard, aerospace, sketchybar, karabiner, rex (trial; see `docs/rex-assessment.md`)
 **Linux-only:** hypr, waybar, dunst, fuzzel, mako, rofi, sway, i3, polybar, ptyxis (run `ptyxis/setup-ptyxis.sh` once after stowing), rex-server (Rex host over Tailscale; see `docs/rex-assessment.md`)
 
@@ -72,7 +72,7 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
 
 The prompt is `bash/.bash_prompt`: bash builtins only, because each program
 start can take 0.26 s on PHYREXIA. Do not add a command to it that runs in
-the foreground. `starship/` stays as a fallback: `DOTFILES_PROMPT=starship`.
+the foreground.
 
 ### OS Detection Pattern
 

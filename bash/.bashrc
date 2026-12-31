@@ -52,14 +52,10 @@ if [[ $- == *i* ]]; then
 fi
 
 # Load fzf keybindings and the prompt (interactive shells only). The prompt is
-# in .bash_prompt; DOTFILES_PROMPT=starship selects starship instead.
+# in .bash_prompt.
 if [[ $- == *i* ]]; then
     command -v fzf &>/dev/null && eval "$(fzf --bash)"
-    if [[ "$DOTFILES_PROMPT" == starship ]] && command -v starship &>/dev/null; then
-        eval "$(starship init bash)"
-    else
-        __prompt_init
-    fi
+    __prompt_init
 fi
 
 # Conditionally load jj completion if jj is available
@@ -114,8 +110,7 @@ if [[ $- == *i* && "$TERM_PROGRAM" == rex ]]; then
                 *) printf -v c '%%%02X' "'$c"; enc+=$c ;;
             esac
         done
-        local status=${__prompt_exit:-$STARSHIP_CMD_STATUS}
-        printf '\e]133;D%s\a' "${status:+;$status}"
+        printf '\e]133;D%s\a' "${__prompt_exit:+;$__prompt_exit}"
         printf '\e]7;file://%s%s\e\\' "$HOSTNAME" "$enc"
         printf '\e]133;A\a'
         [[ $PS1 == *'133;B'* ]] || PS1+='\[\e]133;B\a\]'
