@@ -68,6 +68,12 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
 - **`opencode/`** is maintained config only; its trial ended 2026-12-15
   with no standing role, and fx took the trial slot.
 
+### Shell Prompt
+
+The prompt is `bash/.bash_prompt`: bash builtins only, because each program
+start can take 0.26 s on PHYREXIA. Do not add a command to it that runs in
+the foreground. `starship/` stays as a fallback: `DOTFILES_PROMPT=starship`.
+
 ### OS Detection Pattern
 
 `USER_OS` (`macos` or `linux`) is exported in `bash/.bash_exports`. In bash,

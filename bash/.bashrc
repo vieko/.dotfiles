@@ -51,11 +51,15 @@ if [[ $- == *i* ]]; then
   bind '"\e[B": history-search-forward'
 fi
 
-# Load fzf and starship immediately for keybindings to work (interactive shells only)
-# These are fast enough and needed for interactive features
+# Load fzf keybindings and the prompt (interactive shells only). The prompt is
+# in .bash_prompt; DOTFILES_PROMPT=starship selects starship instead.
 if [[ $- == *i* ]]; then
     command -v fzf &>/dev/null && eval "$(fzf --bash)"
-    command -v starship &>/dev/null && eval "$(starship init bash)"
+    if [[ "$DOTFILES_PROMPT" == starship ]] && command -v starship &>/dev/null; then
+        eval "$(starship init bash)"
+    else
+        __prompt_init
+    fi
 fi
 
 # Conditionally load jj completion if jj is available
@@ -98,8 +102,8 @@ eval "$(zoxide init bash)"
 # restore, new-pane cwd, Go to Directory) or where prompts are (prompt
 # jumps, OSC 7501 lifetime). OSC 7 reports the cwd; OSC 133 marks prompt
 # start (A), input start (B), command start (C) and end (D). It runs last in
-# PROMPT_COMMAND so starship and zoxide keep their own order; the exit code
-# comes from starship's capture because $? is gone by then.
+# PROMPT_COMMAND so the prompt and zoxide keep their own order; the exit code
+# comes from the prompt's capture because $? is gone by then.
 if [[ $- == *i* && "$TERM_PROGRAM" == rex ]]; then
     __rex_precmd() {
         local LC_ALL=C path=$PWD enc='' c i
@@ -110,7 +114,8 @@ if [[ $- == *i* && "$TERM_PROGRAM" == rex ]]; then
                 *) printf -v c '%%%02X' "'$c"; enc+=$c ;;
             esac
         done
-        printf '\e]133;D%s\a' "${STARSHIP_CMD_STATUS:+;$STARSHIP_CMD_STATUS}"
+        local status=${__prompt_exit:-$STARSHIP_CMD_STATUS}
+        printf '\e]133;D%s\a' "${status:+;$status}"
         printf '\e]7;file://%s%s\e\\' "$HOSTNAME" "$enc"
         printf '\e]133;A\a'
         [[ $PS1 == *'133;B'* ]] || PS1+='\[\e]133;B\a\]'
