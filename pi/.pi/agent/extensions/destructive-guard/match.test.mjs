@@ -1,5 +1,6 @@
 // Run: node --test ~/.dotfiles/pi/.pi/agent/extensions/destructive-guard/*.test.mjs
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
 import { test } from "node:test";
 import { checkCommand, checkToolCall } from "./match.mjs";
 
@@ -388,4 +389,61 @@ test("the owner's list: multi-line commands, placeholders, option order and runn
 		"vercel --version 2>&1 | tail -1",
 	];
 	for (const c of ok) assert.equal(checkCommand(c), null, c);
+});
+
+// 2026-12 on chaos: 27 of 47 Claude Code hits had one of these three shapes.
+test("--prod on a Vercel listing is a read", () => {
+	const ok = [
+		"vercel ls battlemox --prod --scope viekoslavia",
+		"timeout 40 vercel ls battlemox --scope viekoslavia --prod 2>&1 | head -12",
+		"vercel list --production",
+		"vercel --prod ls",
+		"vercel inspect dpl_123 --prod",
+		"deps=$(vercel ls battlemox --prod --json 2>/dev/null | jq -r '.deployments[].url')",
+	];
+	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
+	const gated = {
+		"vercel deploy --prod": "vercel-deploy",
+		"vercel ls --prod && vercel --prod": "vercel-deploy",
+		"vercel redeploy https://x.vercel.app --target production": "vercel-deploy",
+		"vercel build --prod": "vercel-deploy",
+		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
+	};
+	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
+});
+
+test("source ~/.secrets passes in app-cacahuate, the project it belongs to, and asks elsewhere", () => {
+	const at = (cmd, cwd) => checkCommand(cmd, { cwd })?.rule ?? null;
+	const project = `${homedir()}/dev/app-cacahuate`;
+	const ok = ["source ~/.secrets", "source ~/.secrets 2>/dev/null; arr-api plex /library", ". $HOME/.secrets && ssh nas true"];
+	for (const cmd of ok) for (const cwd of [project, `${project}/scripts`, `${project}-worktrees/12`]) assert.equal(at(cmd, cwd), null, `${cmd} in ${cwd}`);
+	for (const cwd of [undefined, homedir(), `${homedir()}/dev/battlemox`, `${project}-other`]) assert.equal(at("source ~/.secrets", cwd), "secret-read", String(cwd));
+	const gated = ["cat ~/.secrets", "grep KEY ~/.secrets", "source .env.temp", "source ~/.secrets/prod.env", "source ./.secrets", "source ~/.ssh/id_ed25519"];
+	for (const cmd of gated) assert.equal(at(cmd, project), "secret-read", cmd);
+});
+
+test("a migration with an inline loopback DATABASE_URL passes", () => {
+	const ok = [
+		'DATABASE_URL="postgres://postgres:pw@127.0.0.1:54329/app" DATABASE_URL_UNPOOLED="postgres://postgres:pw@127.0.0.1:54329/app" pnpm db:migrate 2>&1 | tail -8',
+		"DATABASE_URL=postgres://u@localhost:5432/x npx drizzle-kit push",
+		"cd ~/dev/app && DATABASE_URL=postgresql://u:p@[::1]/x timeout 30 pnpm db:migrate",
+		"env DATABASE_URL=postgres://u@localhost/x prisma migrate deploy",
+	];
+	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
+	const gated = [
+		"pnpm db:migrate",
+		"DATABASE_URL=postgres://u@db.example.com/x pnpm db:migrate",
+		"DATABASE_URL=postgres://a@127.0.0.1:54329/x DATABASE_URL_UNPOOLED=postgres://a@other.invalid/x pnpm db:migrate",
+		"DATABASE_URL_UNPOOLED=postgres://u@localhost/x pnpm db:migrate",
+		"DATABASE_URL=$LOCAL_URL pnpm db:migrate",
+		"DATABASE_URL=postgres://$HOST/x pnpm db:migrate",
+		'DATABASE_URL="postgres://u:p w@localhost/x" pnpm db:migrate',
+		"DATABASE_URL=postgres://localhost@db.example.com/x pnpm db:migrate",
+		"DATABASE_URL=postgres://localhost.example.com/x pnpm db:migrate",
+		"export DATABASE_URL=postgres://u@localhost/x; pnpm db:migrate",
+		"DATABASE_URL=postgres://u@localhost/x vercel env run -- pnpm db:migrate",
+		"DATABASE_URL=postgres://u@localhost/x pnpm exec vercel env run -- drizzle-kit push",
+		"NODE_ENV=test pnpm db:migrate",
+	];
+	for (const cmd of gated) assert.equal(rule(cmd), "db-migrate", cmd);
 });

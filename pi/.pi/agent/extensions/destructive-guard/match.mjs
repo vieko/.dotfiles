@@ -20,6 +20,11 @@
  * Matching looks at command position only, so a commit message, an echo, or a
  * heredoc body that mentions `git push --force` does not match.
  *
+ * Three shapes pass on purpose (2026-12 on chaos: 27 of 47 Claude Code hits):
+ * `--prod` on a Vercel listing, `source ~/.secrets` inside app-cacahuate, and
+ * a migration whose inline DATABASE_URL is a loopback address. See the comment
+ * at each rule.
+ *
  * `vercel env pull` and `vercel pull` are allowed (dotfiles 8c27705: keyless
  * dev and Vercel Connect need the linked project's OIDC token).
  *
@@ -65,6 +70,8 @@ const VERCEL_VALUE_OPTS = new Set(["--scope", "-S", "--team", "-T", "--cwd", "--
 const VERCEL_FLAG_WRITES = new Set(["create", "set", "update", "split", "rollout", "delete", "rm", "remove", "archive", "unarchive", "disable", "enable"]);
 const VERCEL_FLAG_GROUPS = new Set(["targeting", "rules", "targets", "segments", "entities", "labels", "sdk-keys", "connections"]);
 const VERCEL_READS = new Set(["list", "ls", "inspect", "get"]);
+// On these `--prod` filters or labels a read: vercel ls <project> --prod.
+const VERCEL_PROD_READS = new Set(["ls", "list", "inspect", "logs"]);
 const VERCEL_REMOVE = ["rm", "remove", "delete"];
 const VERCEL_RESOURCE_WRITES = new Map([
 	["project", new Set([...VERCEL_REMOVE, "pause", "unpause"])],
@@ -86,6 +93,15 @@ const SECRET_PATHS = [
 	/(^|\/)\.config\/gh\/hosts\.yml$/,
 	/(^|\/)\.env\.temp$/, // BattleMox keeps the production DATABASE_URL here
 ];
+
+// ~/.secrets belongs to app-cacahuate's homelab scripts (~/.pi/agent/AGENTS.md,
+// "Secrets"). Sourcing it there loads variables and prints nothing; anywhere
+// else, and for every other credential file, `source` still asks.
+const SECRETS_FILE = `${HOME}/.secrets`;
+const SECRETS_PROJECT = new RegExp(`^${HOME}/dev/app-cacahuate(-worktrees)?(/|$)`);
+
+const DB_URL_VAR = /(DATABASE|POSTGRES)_URL/;
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
 
 const ENV_FILE = /(^|\/)\.env(\.[A-Za-z0-9_-]+)*$/;
 const ENV_TEMPLATE = /\.(example|sample|template|defaults)$/;
@@ -187,11 +203,19 @@ function segments(cmd) {
 		.filter(Boolean);
 }
 
-/** Words of a simple command with env assignments and wrappers removed. */
-function words(seg) {
+/**
+ * Words of a simple command with env assignments and wrappers removed. The
+ * assignments go to `env` when the caller passes one.
+ * @param {string} seg
+ * @param {string[]} [env]
+ */
+function words(seg, env) {
 	let w = seg.split(/\s+/).filter(Boolean);
 	for (;;) {
-		if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
+		if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) {
+			env?.push(w[0]);
+			w = w.slice(1);
+		}
 		else if (w.length && (WRAPPERS.has(w[0]) || KEYWORDS.has(w[0]))) w = w.slice(1);
 		else if (w[0] === "timeout" || w[0] === "gtimeout") w = w.slice(/^\d/.test(w[1] ?? "") ? 2 : 1);
 		else if (w[0] === "xargs") {
@@ -204,6 +228,22 @@ function words(seg) {
 	// A path to a binary counts as the binary: /opt/homebrew/bin/git -> git.
 	if (w.length) w[0] = w[0].replace(/^.*\//, "");
 	return w;
+}
+
+/**
+ * A migration aimed at this machine: the command sets DATABASE_URL inline
+ * (`DATABASE_URL=postgres://…@127.0.0.1:5432/app pnpm db:migrate`) and every
+ * database URL it sets has a loopback host. A variable, a quoted value the
+ * matcher cannot read, or one remote URL keeps the gate. A script that takes
+ * its URL from another variable or its own env file still gets past this:
+ * accident guard, not a boundary.
+ * @param {string[]} env  inline assignments, as words() collects them
+ */
+function localDatabase(env) {
+	const urls = env.map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]).filter(([k]) => DB_URL_VAR.test(k));
+	if (!urls.some(([k]) => k === "DATABASE_URL")) return false;
+	const host = (v) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^:/?#]+)/i.exec(v)?.[1] ?? "";
+	return urls.every(([, v]) => LOOPBACK.test(host(v)));
 }
 
 /** git subcommand and its arguments, skipping global options like -C <path>. */
@@ -396,7 +436,8 @@ function checkWords(w, raw, opts = {}) {
 		if (sub === "api" && ghApiWrites(w))
 			return { tier: "confirm", rule: "vercel-api", reason: "this changes the Vercel project through its API" };
 		const deploys = new Set(["deploy", "promote", "rollback", "redeploy"]);
-		if (sub === undefined || deploys.has(sub) || w.includes("--prod") || w.includes("--production"))
+		const prod = (w.includes("--prod") || w.includes("--production")) && !VERCEL_PROD_READS.has(sub);
+		if (sub === undefined || deploys.has(sub) || prod)
 			return { tier: "confirm", rule: "vercel-deploy", reason: "this deploys or changes a live deployment" };
 		return null;
 	}
@@ -453,7 +494,11 @@ function checkWords(w, raw, opts = {}) {
 
 	// Reading a credential file through the shell. ls/stat/test only look.
 	if (!["ls", "stat", "test", "[", "chmod", "file"].includes(prog)) {
-		const secret = w.slice(1).find((a) => isSecretPath(a.replace(/^[<>]+/, "")));
+		const loads = (prog === "source" || prog === ".") && SECRETS_PROJECT.test(opts.cwd ?? "");
+		const secret = w.slice(1).find((a) => {
+			const p = a.replace(/^[<>]+/, "");
+			return isSecretPath(p) && !(loads && expandHome(p) === SECRETS_FILE);
+		});
 		if (secret) return { tier: "confirm", rule: "secret-read", reason: `${secret} is a credential; its contents would land in the transcript` };
 	}
 
@@ -489,9 +534,12 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	/** @type {Hit | null} */
 	let best = null;
 	for (const seg of segments(blanked)) {
-		const w = words(seg);
+		const env = [];
+		const w = words(seg, env);
 		if (SHELLS.has(w[0]) && !writerScript(w)) continue; // its -c script is checked via `inner`
-		const hit = checkWords(w, seg, opts);
+		let hit = checkWords(w, seg, opts);
+		// `vercel env run` injects the project's own DATABASE_URL over the inline one.
+		if (hit?.rule === "db-migrate" && !w.some((x) => /^(vercel|vc)(@|$)/.test(x)) && localDatabase(env)) hit = null;
 		if (hit && (!best || hit.tier === "never")) best = hit;
 		if (best?.tier === "never") return best;
 	}

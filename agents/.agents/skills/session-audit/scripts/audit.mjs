@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Weekly pi session audit: deterministic numbers from ~/.pi/agent/sessions/**.
+// One section also reads Claude Code transcripts (~/.claude/projects/**): guard hits.
 // Usage: node audit.mjs [--since 7d|2026-08-31] [--until ISO] [--json out.json] [--top 15] [--prompts N]
 // Prints a markdown report to stdout. The interpretation (patterns, footguns,
 // opportunities) is the agent's job; see ../SKILL.md.
@@ -616,6 +617,93 @@ const un = misses.unexplained.sort((a, b) => a.ts - b.ts);
 let clustered = 0;
 for (let i = 0; i < un.length; i++) if (un.some((o, j) => j !== i && o.dir + o.when !== un[i].dir + un[i].when && Math.abs(o.ts - un[i].ts) < 180_000 && o.dir !== un[i].dir)) clustered++;
 
+// ---- Claude Code guard hits ----
+// Claude Code writes no `guard` entry. The PreToolUse hook's answer is an
+// `attachment` row (hook_success; stdout is the hook's JSON) and the tool
+// result row after it says what the harness did with that answer. Outcomes
+// use the Pi names. `no-ui` is an ask nobody could answer: a `cu` session
+// (denyInsteadOfPrompting) or a background agent, where Claude Code denies.
+const claudeGuards = [];
+{
+	const claudeRoot = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
+	const transcripts = [];
+	const walk = (d) => {
+		let names;
+		try {
+			names = readdirSync(d, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const n of names) {
+			if (n.isDirectory()) walk(join(d, n.name));
+			else if (n.name.endsWith(".jsonl")) transcripts.push(join(d, n.name));
+		}
+	};
+	walk(claudeRoot);
+	const seenCalls = new Set(); // a resumed session copies rows into a new file
+	for (const p of transcripts.sort()) {
+		let buf;
+		try {
+			if (statSync(p).mtimeMs < since) continue;
+			buf = readFileSync(p);
+		} catch {
+			continue;
+		}
+		if (buf.indexOf("hookSpecificOutput") < 0) continue;
+		const lines = buf.toString("utf8").split("\n");
+		const dir = p.slice(claudeRoot.length + 1).split("/")[0].replace(/^-(?:home|Users)-[^-]+-/, "");
+		const hits = new Map();
+		for (const line of lines) {
+			// Unescaped, so a row that only quotes a hook answer in its text does not match.
+			if (!line.includes('"hookEvent":"PreToolUse"')) continue;
+			let e, h;
+			try {
+				e = JSON.parse(line);
+				h = JSON.parse(e.attachment?.stdout || "null")?.hookSpecificOutput;
+			} catch {
+				continue;
+			}
+			const m = /^destructive-guard \(([a-z-]+)\)/.exec(h?.permissionDecisionReason ?? "");
+			const id = e.attachment?.toolUseID;
+			if (e.type !== "attachment" || !m || !id || hits.has(id)) continue;
+			const never = h.permissionDecision === "deny";
+			hits.set(id, {
+				ts: new Date(e.timestamp).getTime(),
+				dir,
+				rule: m[1],
+				tier: never ? "never" : "confirm",
+				tool: String(e.attachment.hookName ?? "").replace(/^PreToolUse:/, "") || "?",
+				outcome: never ? (h.permissionDecisionReason.includes("Never run by an agent here") ? "blocked" : "hint") : "unknown",
+				subagent: p.includes("/subagents/"),
+			});
+		}
+		if (!hits.size) continue;
+		for (const line of lines) {
+			if (!line.includes('"permissionDecision":{')) continue;
+			const id = /"tool_use_id":"([^"]+)"/.exec(line)?.[1];
+			const hit = hits.get(id);
+			if (!hit || hit.tier === "never") continue;
+			let d;
+			try {
+				d = JSON.parse(line).permissionDecision;
+			} catch {
+				continue;
+			}
+			if (d?.decision === "accept") hit.outcome = "approved";
+			else if (d?.decision === "reject") hit.outcome = d.reasonType === "asyncAgent" ? "no-ui" : "declined";
+		}
+		const inFile = [...hits.entries()];
+		inFile.forEach(([id, hit], i) => {
+			if (seenCalls.has(id)) return;
+			seenCalls.add(id);
+			if (!(hit.ts >= since && hit.ts <= until)) return;
+			const { ts, ...rest } = hit;
+			claudeGuards.push({ when: mt(ts), ...rest, repeat: inFile.slice(i + 1).some(([, x]) => x.rule === hit.rule) });
+		});
+	}
+	claudeGuards.sort((a, b) => a.when.localeCompare(b.when));
+}
+
 // ---- report ----
 const out = [];
 const P = (s = "") => out.push(s);
@@ -782,10 +870,9 @@ if (nudges.length) {
 	}
 } else P(`None recorded (habit-nudges logs nudges since 2026-10-05; earlier windows cannot show them).`);
 P();
-P(`## Guard hits (destructive-guard \`guard\` entries: ${guards.length})`);
-if (guards.length) {
+const guardRows = (list) => {
 	const byRule = {};
-	for (const g of guards) {
+	for (const g of list) {
 		const r = (byRule[g.rule] ??= { n: 0, sessions: new Set(), outcomes: {}, repeats: 0 });
 		r.n++;
 		r.sessions.add(g.dir);
@@ -794,7 +881,17 @@ if (guards.length) {
 	}
 	for (const [rule, r] of Object.entries(byRule).sort((a, b) => b[1].n - a[1].n))
 		P(`- ${rule}: ${r.n} hits in ${r.sessions.size} dirs; ${Object.entries(r.outcomes).map(([k, v]) => `${k}=${v}`).join(", ")}; hit again later in the same file: ${r.repeats}`);
-} else P(`None recorded (destructive-guard logs hits since 2026-12-15; earlier windows cannot show them).`);
+};
+P(`## Guard hits (destructive-guard \`guard\` entries: ${guards.length})`);
+if (guards.length) guardRows(guards);
+else P(`None recorded (destructive-guard logs hits since 2026-12-15; earlier windows cannot show them).`);
+P();
+P(`### Claude Code (PreToolUse hook answers: ${claudeGuards.length})`);
+if (claudeGuards.length) {
+	const n = (o) => claudeGuards.filter((g) => g.outcome === o).length;
+	P(`Asked and answered: ${n("approved") + n("declined")} (approved ${n("approved")}). Nobody could answer (\`no-ui\`): ${n("no-ui")}. In subagents: ${claudeGuards.filter((g) => g.subagent).length}.`);
+	guardRows(claudeGuards);
+} else P(`None in this window (Claude Code deletes old transcripts, so an early window can read empty).`);
 P();
 P(`## Redactions (\`pi-redact\` entries: ${redactions.length})`);
 if (redactions.length) {
@@ -885,6 +982,6 @@ P(`_Generated by session-audit/scripts/audit.mjs. Catalog: ${catalogPath ? "foun
 
 console.log(out.join("\n"));
 if (jsonOut) {
-	writeFileSync(jsonOut, JSON.stringify({ since, until, totals: { ...totals }, byDay: Object.fromEntries(Object.entries(byDay).map(([d, v]) => [d, { ...v, sessions: v.sessions.size }])), byModel: Object.fromEntries(Object.entries(byModel).map(([m, v]) => [m, { ...v, sessions: v.sessions.size }])), ctxBuckets, misses, ttl, tools, toolErrCats, time, editByModel, hardStops, counsel, nudges, guards, sigilRuns, corrections, skillTriggers, sessions }, null, 1));
+	writeFileSync(jsonOut, JSON.stringify({ since, until, totals: { ...totals }, byDay: Object.fromEntries(Object.entries(byDay).map(([d, v]) => [d, { ...v, sessions: v.sessions.size }])), byModel: Object.fromEntries(Object.entries(byModel).map(([m, v]) => [m, { ...v, sessions: v.sessions.size }])), ctxBuckets, misses, ttl, tools, toolErrCats, time, editByModel, hardStops, counsel, nudges, guards, claudeGuards, sigilRuns, corrections, skillTriggers, sessions }, null, 1));
 	console.error(`json: ${jsonOut}`);
 }
