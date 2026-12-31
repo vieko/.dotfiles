@@ -31,6 +31,11 @@ stow macos-keyboard
 stow hypr waybar dunst fuzzel mako rofi sway i3 polybar ptyxis
 ```
 
+**chaos only (kept beside Rex; see `tmux/.config/tmux/readme.md`):**
+```bash
+stow tmux
+```
+
 **After stowing ptyxis (applies palette + system monospace font):**
 ```bash
 ~/.dotfiles/ptyxis/setup-ptyxis.sh

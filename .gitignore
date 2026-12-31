@@ -13,6 +13,8 @@ agents/.agents/skills/rex
 # Installed skills, not ours: a full copy of the deepsec repo, and a link into the terminal-browser app.
 agents/.agents/skills/deepsec/
 agents/.agents/skills/terminal-browser
+# TPM clones plugins next to an XDG tmux.conf, which is inside the stow package.
+tmux/.config/tmux/plugins/*
 cargo/.cargo/*
 !cargo/.cargo/env
 hypr/.config/hypr/host.conf
