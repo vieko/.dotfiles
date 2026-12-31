@@ -2,7 +2,9 @@
 
 Kept for chaos only. Both machines use Rex for agent work
 (`docs/rex-assessment.md`); this package is for plain terminal use on
-chaos. Nothing else in the dotfiles starts tmux or reads its state.
+chaos. The `summon` alias (`scripts/.scripts/tmux-start.sh`) attaches to
+the standing `CHAOS` session; nothing else in the dotfiles starts tmux or
+reads its state.
 
 ## Installation
 
