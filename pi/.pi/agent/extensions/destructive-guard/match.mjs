@@ -18,7 +18,16 @@
  * familiar take those steps itself once the user approves each one.
  *
  * Matching looks at command position only, so a commit message, an echo, or a
- * heredoc body that mentions `git push --force` does not match.
+ * heredoc body that mentions `git push --force` does not match. A string bash
+ * runs is a command position: the script of `bash -c` or `eval`, and a
+ * substitution inside double quotes (`x="$(vercel --prod)"`).
+ *
+ * Not checked: a command handed to another host or program as an argument
+ * (`ssh host 'vercel --prod'`, `rex -S host run '…'`, `tmux send-keys`). On
+ * chaos in 2026-12, 39 of 26,656 Claude Code shell commands ran ssh or
+ * `rex -S`; none carried a gated command, and the rex ones passed the script
+ * in a variable, which no rule here can read. An agent session on the other
+ * host runs its own guard.
  *
  * `--prod` on a Vercel listing (`vercel ls <project> --prod`) is a read and
  * passes: 22 of the 47 Claude Code asks on chaos in 2026-12 were that.
@@ -181,22 +190,110 @@ function stripHeredocs(cmd) {
 }
 
 /**
- * Pull out the script of `bash -c '...'` and `eval "..."` so it is checked as
- * a command, then blank every quoted string so its words cannot match. A
- * quoted path (`gh api "repos/o/r/rulesets"`) means the same without its quotes,
- * so it is kept; a credential path is not, because it is usually a search
- * pattern (`grep -rn '.pi/agent/auth.json' docs`).
+ * The quoted strings of a command as [start, end) spans, and the scripts bash
+ * runs from inside a double-quoted one: "$(…)" and "`…`". Read the way bash
+ * reads them: a `\` escapes outside single quotes, `$'…'` takes escapes, a
+ * `#` comment runs to the end of its line, a `"` inside "$(…)" belongs to the
+ * substitution, and a quote that never closes is plain text.
+ */
+function scanQuotes(cmd) {
+	const n = cmd.length;
+	const spans = [];
+	const subs = [];
+	// Each reader starts on its opener and returns the index after its closer,
+	// or -1 when the command ends first.
+	const single = (i) => {
+		const escapes = cmd[i - 1] === "$";
+		for (i++; i < n; i++) {
+			if (escapes && cmd[i] === "\\") i++;
+			else if (cmd[i] === "'") return i + 1;
+		}
+		return -1;
+	};
+	const double = (i) => {
+		for (i++; i < n; ) {
+			const c = cmd[i];
+			if (c === '"') return i + 1;
+			if (c === "\\") i += 2;
+			else if (c === "$" && cmd[i + 1] === "(") {
+				const end = paren(i + 1);
+				if (end < 0) return -1;
+				subs.push(cmd.slice(i + 2, end - 1));
+				i = end;
+			} else if (c === "`") {
+				const end = cmd.indexOf("`", i + 1);
+				if (end < 0) return -1;
+				subs.push(cmd.slice(i + 1, end));
+				i = end + 1;
+			} else i++;
+		}
+		return -1;
+	};
+	const paren = (i) => {
+		for (i++; i < n; ) {
+			const c = cmd[i];
+			if (c === ")") return i + 1;
+			if (c === "\\") i += 2;
+			else if (c === "'" || c === '"' || c === "(") {
+				i = c === "'" ? single(i) : c === '"' ? double(i) : paren(i);
+				if (i < 0) return -1;
+			} else i++;
+		}
+		return -1;
+	};
+	for (let i = 0; i < n; ) {
+		const c = cmd[i];
+		if (c === "\\") i += 2;
+		else if (c === "#" && (i === 0 || /\s/.test(cmd[i - 1]))) {
+			const end = cmd.indexOf("\n", i);
+			i = end < 0 ? n : end;
+		} else if (c === "'" || c === '"') {
+			const kept = subs.length;
+			const end = c === "'" ? single(i) : double(i);
+			if (end < 0) {
+				subs.length = kept;
+				i++;
+			} else {
+				spans.push([i, end]);
+				i = end;
+			}
+		} else i++;
+	}
+	return { spans, subs };
+}
+
+/**
+ * Pull out the scripts a command runs from inside its quotes, so each is
+ * checked as a command: `bash -c '...'` (also after other options: `bash -x -c`,
+ * `bash -euo pipefail -c`), `eval "..."`, and a substitution in a double-quoted
+ * string (`x="$(...)"`). A shell call that is only text inside another string
+ * (`echo "run bash -c '...'"`) is not one. Then blank every quoted string so
+ * its words cannot match. A quoted path (`gh api "repos/o/r/rulesets"`) means
+ * the same without its quotes, so it is kept; a credential path is not,
+ * because it is usually a search pattern (`grep -rn '.pi/agent/auth.json' docs`).
  */
 function unquote(cmd) {
-	const inner = [];
-	const shellC = /\b(?:bash|sh|zsh|dash)\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
+	const { spans, subs } = scanQuotes(cmd);
+	const quoted = (i) => spans.some(([a, b]) => i > a && i < b);
+	const inner = [...subs];
+	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
+	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
-	for (const re of [shellC, evalRe]) for (const m of cmd.matchAll(re)) inner.push(m[2]);
-	const blanked = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => {
-		const s = q.slice(1, -1);
-		return /^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""';
-	});
-	return { blanked, inner };
+	for (const re of [shellC, evalRe])
+		for (let m = re.exec(cmd); m; m = re.exec(cmd)) {
+			// A mention inside a string is passed over one character at a time, so
+			// it cannot swallow a real call that follows it.
+			if (quoted(m.index)) re.lastIndex = m.index + 1;
+			else inner.push(m[2]);
+		}
+	let blanked = "";
+	let at = 0;
+	for (const [a, b] of spans) {
+		const s = cmd.slice(a + 1, b - 1);
+		blanked += cmd.slice(at, a) + (/^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""');
+		at = b;
+	}
+	return { blanked: blanked + cmd.slice(at), inner };
 }
 
 /** Split into simple commands at operators, newlines, and subshell openers. */
