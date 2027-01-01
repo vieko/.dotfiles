@@ -222,7 +222,7 @@ function words(seg) {
 			// timeout [-k 5] [-s KILL] [--kill-after 5] [--signal=KILL] [--foreground] 60 command
 			let i = 1;
 			while (i < w.length && w[i].startsWith("-")) i += ["-k", "-s", "--kill-after", "--signal"].includes(w[i]) ? 2 : 1;
-			w = w.slice(/^\d/.test(w[i] ?? "") ? i + 1 : i);
+			w = w.slice(i + 1); // the duration, whatever it looks like: 60, .5, $T
 		}
 		else if (w[0] === "xargs") {
 			let i = 1;

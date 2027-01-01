@@ -453,6 +453,9 @@ test("a shell keyword inside a word, or an option on timeout, does not hide the 
 		"timeout --signal KILL 60 git push --force": "git-force-push",
 		"timeout --kill-after 5 60 pnpm db:migrate": "db-migrate",
 		"timeout --signal=KILL 60 pnpm db:migrate": "db-migrate",
+		"timeout .5 pnpm db:migrate": "db-migrate",
+		'timeout "$T" git push --force': "git-force-push",
+		"timeout $T git push --force": "git-force-push",
 		// A variable that ends in } is not that }.
 		"git push origin ${b} do --force": "git-force-push",
 	};
