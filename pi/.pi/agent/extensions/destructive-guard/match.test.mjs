@@ -136,6 +136,9 @@ test("a << that opens no heredoc, or a delimiter with a hyphen, does not hide th
 		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
 		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
 		"echo $((1<<4))\ngit push --force": "git-force-push",
+		// The name up to the hyphen or dot still closes a body that is none.
+		"grep -n 'cout <<endl.' src/a.cc\nendl\nvercel --prod": "vercel-deploy",
+		'echo "a <<b-c"\nb\nvercel --prod': "vercel-deploy",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
 	assert.equal(checkCommand("perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push origin x", { inbox: true })?.rule, "inbox-write");
@@ -160,8 +163,15 @@ test("a shell finds its -c script after other options", () => {
 		"bash -x script.sh; bash -c 'vercel --prod'": "vercel-deploy",
 		"bash -v foo -c 'echo hi'; bash -c 'git push --force'": "git-force-push",
 		"bash -x .claude/scripts/db-run.sh migrate": "writer-script",
+		// A call inside the script of a call with options is still found.
+		'sh -x -c "cd app; bash -c "vercel --prod""': "vercel-deploy",
+		'bash -euo pipefail -c "bash -c "vercel --prod""': "vercel-deploy",
+		"bash -x -c \"echo\" && eval 'git push --force'": "git-force-push",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	const start = performance.now();
+	assert.equal(rule(`${"bash -x ".repeat(16000)}-c 'vercel --prod'`), "vercel-deploy");
+	assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
 	for (const cmd of ["bash -x -c 'echo hi'", "bash -euo pipefail -c 'pnpm test'", "bash -x script.sh", "sh -e deploy.sh && git commit -c 'x'"]) assert.equal(rule(cmd), null, cmd);
 });
 

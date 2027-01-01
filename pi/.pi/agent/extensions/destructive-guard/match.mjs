@@ -168,6 +168,9 @@ export function isEnvFile(p) {
  * read as one word (`END-NOTES`, `EOF.1`): cut at the hyphen it never matched
  * its closing line, and every line after it was dropped with the body. A
  * here-string (`<<< word`) and a conflict marker (`<<<<<<< HEAD`) open no body.
+ * The name up to the hyphen still closes a body too, so this never drops a
+ * line that the shorter reading kept: a `<<` may be text in a string
+ * (`grep 'cout <<endl.' a.cc`), and then nothing here is a body at all.
  */
 function stripHeredocs(cmd) {
 	const lines = cmd.split("\n");
@@ -175,12 +178,12 @@ function stripHeredocs(cmd) {
 	let end = null;
 	for (const line of lines) {
 		if (end !== null) {
-			if (line.replace(/^\t+/, "") === end) end = null;
+			if (end.includes(line.replace(/^\t+/, ""))) end = null;
 			continue;
 		}
 		out.push(line);
 		const m = /(?<!<)<<(?!<)-?\s*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\1|([A-Za-z_][\w.-]*))/.exec(line);
-		if (m) end = m[2] ?? m[3];
+		if (m) end = [m[2] ?? m[3], /^\w+/.exec(m[2] ?? m[3])[0]];
 	}
 	return out.join("\n");
 }
@@ -196,9 +199,18 @@ function stripHeredocs(cmd) {
 function unquote(cmd) {
 	const inner = [];
 	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
-	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
+	// At most eight, so a long run of option-like words cannot make the search slow.
+	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?){0,8}?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
-	for (const re of [shellC, evalRe]) for (const m of cmd.matchAll(re)) inner.push(m[2]);
+	// The search goes on one character after each match, not after its end:
+	// with options allowed, a call can match from further left than it used
+	// to and would otherwise swallow a call inside its script that was found
+	// before (`sh -x -c "cd app; bash -c "vercel --prod""`).
+	for (const re of [shellC, evalRe])
+		for (let m = re.exec(cmd); m; m = re.exec(cmd)) {
+			inner.push(m[2]);
+			re.lastIndex = m.index + 1;
+		}
 	const blanked = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => {
 		const s = q.slice(1, -1);
 		return /^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""';
