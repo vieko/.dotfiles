@@ -22,12 +22,12 @@
  * runs is a command position: the script of `bash -c` or `eval`, and a
  * substitution inside double quotes (`x="$(vercel --prod)"`).
  *
- * Not checked: a command handed to another host or program as an argument
- * (`ssh host 'vercel --prod'`, `rex -S host run '…'`, `tmux send-keys`). On
- * chaos in 2026-12, 39 of 26,656 Claude Code shell commands ran ssh or
- * `rex -S`; none carried a gated command, and the rex ones passed the script
- * in a variable, which no rule here can read. An agent session on the other
- * host runs its own guard.
+ * Not checked: a command handed to another host or program as a string
+ * (`ssh host 'vercel --prod'`, `rex -S host run '…'`, `tmux send-keys`,
+ * `echo '…' | bash`, `trap '…' EXIT`, `su -c '…'`). On chaos in 2026-12, 39
+ * of 26,656 Claude Code shell commands ran ssh or `rex -S`; none carried a
+ * gated command, and the rex ones passed the script in a variable, which no
+ * rule here can read. An agent session on the other host runs its own guard.
  *
  * `--prod` on a Vercel listing (`vercel ls <project> --prod`) is a read and
  * passes: 22 of the 47 Claude Code asks on chaos in 2026-12 were that.
@@ -172,7 +172,12 @@ export function isEnvFile(p) {
 	return ENV_FILE.test(s) && !ENV_TEMPLATE.test(s);
 }
 
-/** Drop heredoc bodies: they are data, not commands. */
+/**
+ * Drop heredoc bodies: they are data, not commands. The delimiter is read as
+ * one word (`END-NOTES`, `EOF.1`): cut at the hyphen it never matched its
+ * closing line, and every line after it was dropped with the body. A
+ * here-string (`<<< word`) opens no body.
+ */
 function stripHeredocs(cmd) {
 	const lines = cmd.split("\n");
 	const out = [];
@@ -183,7 +188,7 @@ function stripHeredocs(cmd) {
 			continue;
 		}
 		out.push(line);
-		const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
+		const m = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w.-]*)\1/.exec(line);
 		if (m) end = m[2];
 	}
 	return out.join("\n");
@@ -244,7 +249,7 @@ function scanQuotes(cmd) {
 	for (let i = 0; i < n; ) {
 		const c = cmd[i];
 		if (c === "\\") i += 2;
-		else if (c === "#" && (i === 0 || /\s/.test(cmd[i - 1]))) {
+		else if (c === "#" && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
 			const end = cmd.indexOf("\n", i);
 			i = end < 0 ? n : end;
 		} else if (c === "'" || c === '"') {
@@ -274,17 +279,31 @@ function scanQuotes(cmd) {
  */
 function unquote(cmd) {
 	const { spans, subs } = scanQuotes(cmd);
-	const quoted = (i) => spans.some(([a, b]) => i > a && i < b);
 	const inner = [...subs];
 	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
 	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	for (const re of [shellC, evalRe])
 		for (let m = re.exec(cmd); m; m = re.exec(cmd)) {
-			// A mention inside a string is passed over one character at a time, so
-			// it cannot swallow a real call that follows it.
-			if (quoted(m.index)) re.lastIndex = m.index + 1;
-			else inner.push(m[2]);
+			const end = m.index + m[0].length;
+			const around = spans.find(([a, b]) => m.index > a && m.index < b);
+			if (around) {
+				// The call starts inside a string. It is only text when all of it
+				// is: one that runs past the string's end means the quotes were
+				// paired wrongly here (an apostrophe in a comment or in a heredoc
+				// body that was not stripped), so it is checked. Either way the
+				// search goes on one character later, so this match cannot swallow a
+				// call that follows it.
+				if (end > around[1] - 1) inner.push(m[2]);
+				re.lastIndex = m.index + 1;
+				continue;
+			}
+			// The script is the whole string bash reads, which the pattern cuts
+			// short at a `"` inside a "$(…)": bash -c "cd $(dirname "$f") && …".
+			const open = end - m[2].length - 2;
+			const script = spans.find(([a]) => a === open);
+			inner.push(script ? cmd.slice(script[0] + 1, script[1] - 1) : m[2]);
+			if (script) re.lastIndex = Math.max(end, script[1]);
 		}
 	let blanked = "";
 	let at = 0;

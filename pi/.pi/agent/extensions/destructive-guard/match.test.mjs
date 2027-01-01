@@ -112,6 +112,14 @@ test("heredoc bodies are data", () => {
 	].join("\n");
 	assert.equal(rule(notes), null);
 	assert.equal(rule(`${notes}\ngit push -f`), "git-force-push");
+	// A delimiter with a hyphen or a dot is one word; a here-string opens no body.
+	for (const d of ["END-NOTES", "'END-NOTES'", '"EOF.1"', "-\tEND-NOTES"]) {
+		const end = d.replace(/^-\t|['"]/g, "");
+		assert.equal(rule(`cat <<${d}\ngit push --force\ndon't run vercel --prod\n${end}\necho ok`), null, d);
+		assert.equal(rule(`cat <<${d}\nnotes\n${end}\ngit push --force`), "git-force-push", d);
+	}
+	assert.equal(rule("grep x <<< foo\ngit push --force"), "git-force-push");
+	assert.equal(rule("grep x <<<foo\nfoo\nvercel --prod"), "vercel-deploy");
 });
 
 test("tiers", () => {
@@ -461,6 +469,16 @@ test("a shell call that is only text in a string is not a command", () => {
 		"echo ok # can't fail\nbash -c 'git push --force' # won't ask twice": "git-force-push",
 		"echo \"it's\" && eval 'vercel --prod'": "vercel-deploy",
 		"echo 'a' \"b\" && bash -c 'vercel --prod'": "vercel-deploy",
+		// The script is the whole string, past a quote inside its "$(…)".
+		'bash -lc "cd $(dirname "$f") && pnpm db:migrate"': "db-migrate",
+		'bash -c "x=$(echo "a"); bash -c \'vercel --prod\'"': "vercel-deploy",
+		'eval "cd $(dirname "$f") && vercel --prod"': "vercel-deploy",
+		'bash -c "echo \\"hi\\" && vercel --prod"': "vercel-deploy",
+		// Quotes paired wrongly before the call: it still asks.
+		"echo a;# don't\nbash -c 'vercel --prod'": "vercel-deploy",
+		"(# don't\n bash -c 'git push --force')": "git-force-push",
+		"cat > n.md <<'END-NOTES'\ndon't forget\nEND-NOTES\nbash -c 'vercel --prod'": "vercel-deploy",
+		"echo \"run bash -c 'it\" && bash -c 'vercel --prod'": "vercel-deploy",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
 });
@@ -496,8 +514,11 @@ test("a substitution inside double quotes runs, so it is checked", () => {
 });
 
 // Known limit, named in the header of match.mjs: the matcher does not read a
-// command handed to another host. Pinned so a change here is a decision.
-test("a command handed to another host is not checked", () => {
+// command handed to another host or program as a string. Pinned so a change
+// here is a decision. The forms that say `bash -c` inside the string asked
+// before dotfiles#134, through the false ask that PR removed; the same forms
+// without it (`echo "vercel --prod" | bash`) never asked.
+test("a command handed to another host or program as a string is not checked", () => {
 	const passes = [
 		'ssh phyrexia "vercel --prod"',
 		"ssh phyrexia 'git push --force origin main'",
@@ -506,6 +527,11 @@ test("a command handed to another host is not checked", () => {
 		"ssh phyrexia \"bash -c 'vercel --prod'\"",
 		"rex -S phyrexia run 'vercel --prod'",
 		"S='vercel --prod'; rex -S phyrexia run \"$S\"",
+		"echo \"bash -c 'vercel --prod'\" | bash",
+		'echo "vercel --prod" | bash',
+		"trap \"bash -c 'git push --force'\" EXIT",
+		'trap "git push --force" EXIT',
+		"su deploy -c \"bash -c 'vercel --prod'\"",
 	];
 	for (const cmd of passes) assert.equal(rule(cmd), null, cmd);
 	assert.equal(rule("ssh phyrexia hostname && vercel --prod"), "vercel-deploy");
