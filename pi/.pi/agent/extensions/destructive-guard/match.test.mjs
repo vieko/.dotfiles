@@ -136,9 +136,16 @@ test("a << that opens no heredoc, or a delimiter with a hyphen, does not hide th
 		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
 		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
 		"echo $((1<<4))\ngit push --force": "git-force-push",
-		// The name up to the hyphen or dot still closes a body that is none.
+		// The older reading of a << is checked too, so what it kept still asks:
+		// the name up to the hyphen or dot closes a body that is none,
 		"grep -n 'cout <<endl.' src/a.cc\nendl\nvercel --prod": "vercel-deploy",
 		'echo "a <<b-c"\nb\nvercel --prod': "vercel-deploy",
+		// a here-string is not skipped in favour of a later << on its line,
+		'grep x <<<foo; echo "a <<BAR"\nfoo\ngit push --force': "git-force-push",
+		"grep -c '<<<<<<< HEAD' f; echo \"x << y\"\nHEAD\ngit push --force": "git-force-push",
+		// and a line shown again does not close an apostrophe over a command.
+		"# don't forget\ngit push --force\ngrep x <<< foo\necho 'done'": "git-force-push",
+		"don't\npnpm db:migrate\n<<<<<<< HEAD\necho ok'\nQ": "db-migrate",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
 	assert.equal(checkCommand("perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push origin x", { inbox: true })?.rule, "inbox-write");

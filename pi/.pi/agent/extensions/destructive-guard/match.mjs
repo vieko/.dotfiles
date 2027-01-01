@@ -164,26 +164,30 @@ export function isEnvFile(p) {
 }
 
 /**
- * Drop heredoc bodies: they are data, not commands. An unquoted delimiter is
- * read as one word (`END-NOTES`, `EOF.1`): cut at the hyphen it never matched
- * its closing line, and every line after it was dropped with the body. A
- * here-string (`<<< word`) and a conflict marker (`<<<<<<< HEAD`) open no body.
- * The name up to the hyphen still closes a body too, so this never drops a
- * line that the shorter reading kept: a `<<` may be text in a string
- * (`grep 'cout <<endl.' a.cc`), and then nothing here is a body at all.
+ * Drop heredoc bodies: they are data, not commands.
+ *
+ * There are two readings of where a body starts. The older one takes
+ * `<<< word` and `<<<<<<< HEAD` for openers and cuts a delimiter at its hyphen
+ * (`END` for `END-NOTES`), so the closing line never comes and every later
+ * line of the command is dropped with the "body". The strict one opens no
+ * body for `<<<` and reads an unquoted delimiter as one word (`END-NOTES`,
+ * `EOF.1`). checkCommand() runs both.
  */
-function stripHeredocs(cmd) {
+function stripHeredocs(cmd, strict) {
+	const opener = strict
+		? /(?<!<)<<(?!<)-?\s*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\1|()([A-Za-z_][\w.-]*))/
+		: /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
 	const lines = cmd.split("\n");
 	const out = [];
 	let end = null;
 	for (const line of lines) {
 		if (end !== null) {
-			if (end.includes(line.replace(/^\t+/, ""))) end = null;
+			if (line.replace(/^\t+/, "") === end) end = null;
 			continue;
 		}
 		out.push(line);
-		const m = /(?<!<)<<(?!<)-?\s*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\1|([A-Za-z_][\w.-]*))/.exec(line);
-		if (m) end = [m[2] ?? m[3], /^\w+/.exec(m[2] ?? m[3])[0]];
+		const m = opener.exec(line);
+		if (m) end = m[2] ?? m[4];
 	}
 	return out.join("\n");
 }
@@ -537,7 +541,22 @@ function checkWords(w, raw, opts = {}) {
  */
 export function checkCommand(command, opts = {}, depth = 0) {
 	if (typeof command !== "string" || !command.trim() || depth > 3) return null;
-	const stripped = stripHeredocs(command).replace(/\\\n/g, " ");
+	// Both readings of the heredocs are checked and a hit in either counts.
+	// The strict one shows the lines the older one dropped. The older one
+	// stays because more text can also hide a command: a line shown again may
+	// close an apostrophe that a comment left open (`# don't`), and blanking
+	// then takes everything between the two.
+	const older = stripHeredocs(command, false);
+	const strict = stripHeredocs(command, true);
+	const first = checkStripped(older, opts, depth);
+	if (first?.tier === "never" || strict === older) return first;
+	const second = checkStripped(strict, opts, depth);
+	return second?.tier === "never" ? second : (first ?? second);
+}
+
+/** checkCommand() for one reading of the heredocs. */
+function checkStripped(reading, opts, depth) {
+	const stripped = reading.replace(/\\\n/g, " ");
 	const self = approvalSelf(stripped);
 	if (self) return self;
 	const { blanked: text, inner } = unquote(stripped);
