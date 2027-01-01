@@ -42,8 +42,18 @@ test("a never hit denies with its own reason", () => {
 	assert.doesNotMatch(blocked.permissionDecisionReason, /prefix/);
 });
 
-test("no hit, a broken payload and the off switch all allow by saying nothing", () => {
+test("no hit and the off switch allow by saying nothing", () => {
 	assert.equal(run({ tool_name: "Bash", tool_input: { command: "git status" } }), null);
-	assert.equal(run("not json"), null);
 	assert.equal(run({ tool_name: "Bash", tool_input: { command: "pnpm db:migrate" } }, { PI_DESTRUCTIVE_GUARD: "off" }), null);
+});
+
+test("a payload the hook cannot read allows the call, and says so", () => {
+	// Exit 1 is Claude Code's non-blocking error: the call goes ahead and the
+	// stderr line is shown. Exit 2 would block, so it must never be 2.
+	for (const input of ["not json", "", "null"]) {
+		const r = spawnSync(process.execPath, [hook], { input, encoding: "utf8", env: { ...process.env, PI_DESTRUCTIVE_GUARD: "" } });
+		assert.equal(r.status, 1, input);
+		assert.equal(r.stdout, "", input);
+		assert.match(r.stderr, /^destructive-guard: the hook failed and did not check this call: .+\n$/, input);
+	}
 });

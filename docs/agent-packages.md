@@ -258,11 +258,46 @@ claude/.claude/setup-claude.sh
 
 Claude Code config. Stows to `~/.claude/`. Tracks `settings.base.json`,
 `hosts/settings.<host>.json`, `setup-claude.sh`, `agents/` (subagent
-definitions) and `statusline.sh` -- the same "config not state" philosophy as
-`pi/`. The generated `settings.json` is gitignored; see the end of the `pi/`
-section for how `setup-claude.sh` builds it.
+definitions), `statusline.sh` and `guard-selftest.sh` -- the same "config
+not state" philosophy as `pi/`. The generated `settings.json` is gitignored;
+see the end of the `pi/` section for how `setup-claude.sh` builds it.
 It has no output styles: the copies of pi-prose's styles were never stowed
 or selected, so they were removed rather than kept in sync.
+
+### Guard self-test
+
+The destructive guard's `PreToolUse` hook fails open, so a broken hook stops
+no session. It loads from the main checkout on every call, so one bad edit
+there turns it off for every session on the host. A dead hook has to be seen.
+What Claude Code does with each failure (checked on 2.1.358; the hooks
+reference does not cover the transcript rows):
+
+| Failure | The call | In the session | In the transcript |
+| --- | --- | --- | --- |
+| The hook exits non-zero (file missing, no `node`, syntax error, crash) | goes ahead | `PreToolUse:Bash hook failed` and the stderr, on each call | `hook_non_blocking_error` |
+| The hook passes its `timeout` | goes ahead | nothing | `hook_cancelled` with `timedOut` |
+| The hook is not in `settings.json` | goes ahead | nothing | nothing |
+
+So the hook command does not end in `|| true`: a failure exits 1 (never 2,
+which blocks the call). The last two rows show nothing, and
+`guard-selftest.sh` covers them. It reads the hook command and its timeout
+from `~/.claude/settings.json`, pipes in a `vercel --prod` call, expects
+`ask` inside the limit, and writes `ok` or `fail` with the time and the
+reason to `~/.local/state/destructive-guard/claude-hook`. It runs:
+
+- at `SessionStart` (`--hook`): a fail prints a warning to the user and
+  tells the agent that nothing is gated;
+- from `statusline.sh`: in the background when the result is older than two
+  minutes (30 seconds after a fail), and in the foreground when there is no
+  result from the last 15 minutes. No hook event fires on a timer, and the
+  status line runs on each assistant message.
+
+`statusline.sh` shows `guard:OFF!` in front of the label when the last result
+is a fail, or when there is no recent result (the self-test is missing or
+broken). It shows `guard:off` in a session with `PI_DESTRUCTIVE_GUARD=off`.
+Run `~/.claude/guard-selftest.sh` by hand for the reason. session-audit
+counts the two transcript rows next to the guard hits. Tests:
+`scripts/.scripts/tests/claude-guard.test.mjs`.
 
 ## `opencode/`
 

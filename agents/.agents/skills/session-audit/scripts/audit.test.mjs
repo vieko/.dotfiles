@@ -246,3 +246,41 @@ test("Claude Code guard hits come from hook answers and what the harness did wit
 	// No transcripts at all: the section says so and the run still passes.
 	assert.match(run().stdout, /### Claude Code \(PreToolUse hook answers: 0\)\nNone in this window/);
 });
+
+test("Claude Code guard hook errors and timeouts are counted as unchecked calls", () => {
+	const h = mkdtempSync(join(tmpdir(), "session-audit-claude-fail-"));
+	mkdirSync(join(h, ".pi/agent/sessions/--fixture--"), { recursive: true });
+	const proj = join(h, ".claude/projects/-home-u-dev-app");
+	mkdirSync(proj, { recursive: true });
+	const guard = 'f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; node "$f" || { exit 1; }';
+	// The row shapes Claude Code 2.1.358 wrote for an exit 1 and for a hook past its limit.
+	const row = (id, fields, timestamp = "2026-10-10T16:00:00Z") => ({
+		type: "attachment", timestamp,
+		attachment: { hookName: "PreToolUse:Bash", toolUseID: id, hookEvent: "PreToolUse", command: guard, ...fields },
+	});
+	const error = (id, fields = {}, timestamp) => row(id, { type: "hook_non_blocking_error", exitCode: 1, durationMs: 40, stdout: "", stderr: "Failed with non-blocking status code: SyntaxError: Unexpected token\n    at match.mjs:1", ...fields }, timestamp);
+	const cancelled = (id, fields = {}) => row(id, { type: "hook_cancelled", durationMs: 5012, timeoutMs: 5000, timedOut: true, ...fields });
+	writeFileSync(join(proj, "s1.jsonl"), [
+		error("old", {}, "2026-09-01T16:00:00Z"), // before the window
+		error("e1"), error("e2"), error("e3", { exitCode: 127, stderr: "Failed with non-blocking status code: /bin/sh: line 1: node: command not found" }),
+		cancelled("c1"),
+		cancelled("c2", { timedOut: false }), // the user's interrupt
+		error("e4", { command: "some-other-hook.sh" }),
+		error("e5", { hookEvent: "PostToolUse", hookName: "PostToolUse:Bash" }),
+		// A row that quotes a failure in its text is not one.
+		{ type: "user", timestamp: "2026-10-10T16:00:01Z", message: { role: "user", content: [{ tool_use_id: "q", type: "tool_result", content: JSON.stringify(error("e6")) }] } },
+	].map((x) => JSON.stringify(x)).join("\n"));
+	// A resumed session copies rows into a new file.
+	writeFileSync(join(proj, "s2.jsonl"), [error("e1"), cancelled("c1")].map((x) => JSON.stringify(x)).join("\n"));
+	const r = run([], h);
+	assert.equal(r.status, 0, r.stderr);
+	const fails = JSON.parse(r.jsonText).claudeHookFailures;
+	assert.deepEqual(fails.map((f) => [f.kind, f.exitCode, f.tool, f.dir]), [
+		["error", 1, "Bash", "dev-app"], ["error", 1, "Bash", "dev-app"], ["error", 127, "Bash", "dev-app"], ["timeout", null, "Bash", "dev-app"],
+	]);
+	assert.equal(fails[0].detail, "SyntaxError: Unexpected token");
+	assert.match(r.stdout, /### Claude Code \(PreToolUse hook answers: 0\)\nNone in this window[^\n]*\nHook failures, each a call that went ahead unchecked: 4 \(errors 3, timeouts 1\) in 1 dirs, /);
+	assert.match(r.stdout, /- error x2: exit 1: SyntaxError: Unexpected token\n- error x1: exit 127: \/bin\/sh: line 1: node: command not found\n- timeout x1: cancelled after 5012 ms at most/);
+	// No failures: the section says zero.
+	assert.match(run().stdout, /None in this window[^\n]*\nHook failures \(errors and timeouts\): 0\./);
+});
