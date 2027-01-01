@@ -106,7 +106,11 @@ tmp="$(mktemp -d)" || finish fail "mktemp failed"
 
 start="$(clock)"
 # The off switch is one session's choice; statusline.sh shows it for that session.
-printf '%s' "$payload" | PI_DESTRUCTIVE_GUARD='' sh -c "$command" >"$tmp/out" 2>"$tmp/err" &
+# The writer ignores SIGPIPE and exits 0 whatever happens to its write. A hook
+# that ends without reading its input (the `|| true` kind with no guard file)
+# can be gone before the write; SIGPIPE then killed the writer, and under
+# pipefail the run read as "the hook command exited 141" (seen once in CI).
+{ trap '' PIPE; printf '%s' "$payload" 2>/dev/null; exit 0; } | PI_DESTRUCTIVE_GUARD='' sh -c "$command" >"$tmp/out" 2>"$tmp/err" &
 pid=$!
 # Claude Code cancels a hook at its limit and allows the call.
 (
