@@ -203,11 +203,11 @@ function unquote(cmd) {
 function segments(cmd) {
 	return cmd
 		// Braces only where they group commands, not in {owner}/{repo} or a variable.
-		// then, do and else only where a command can start: after a separator, or
-		// after the ]] or } that closes a test (`if [[ … ]] then`). Not inside
-		// /tmp/to-do.txt or a branch named do-x, where the split cut the command
-		// and hid what came after.
-		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()]|(?<=\s)\]\]|(?<=^|[\s;])\})\s*)(?:then|do|else)(?=\s|$)/)
+		// then, do and else only where bash reads them as keywords: after a
+		// separator, after the word that closes a compound command (`if [[ … ]]
+		// then`, `fi else`), or as `for name do`. Not inside /tmp/to-do.txt or a
+		// branch named do-x, where the split cut the command and hid what came after.
+		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()]|(?<=\s)\]\]|(?<=^|[\s;])(?:\}|fi|done|esac))\s*|\b(?:for|select)\s+\w+\s+)(?:then|do|else)(?=\s|$)/)
 		.map((s) => s.trim())
 		.filter(Boolean);
 }
@@ -219,9 +219,9 @@ function words(seg) {
 		if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
 		else if (w.length && (WRAPPERS.has(w[0]) || KEYWORDS.has(w[0]))) w = w.slice(1);
 		else if (w[0] === "timeout" || w[0] === "gtimeout") {
-			// timeout [-k 5] [-s KILL] [--foreground] 60 command
+			// timeout [-k 5] [-s KILL] [--kill-after 5] [--signal=KILL] [--foreground] 60 command
 			let i = 1;
-			while (i < w.length && w[i].startsWith("-")) i += w[i] === "-k" || w[i] === "-s" ? 2 : 1;
+			while (i < w.length && w[i].startsWith("-")) i += ["-k", "-s", "--kill-after", "--signal"].includes(w[i]) ? 2 : 1;
 			w = w.slice(/^\d/.test(w[i] ?? "") ? i + 1 : i);
 		}
 		else if (w[0] === "xargs") {

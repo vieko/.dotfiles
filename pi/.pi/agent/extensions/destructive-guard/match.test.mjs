@@ -444,9 +444,18 @@ test("a shell keyword inside a word, or an option on timeout, does not hide the 
 		"if { true; } then .claude/scripts/db-run.sh migrate; fi": "writer-script",
 		"if (( 1 )) then vercel --prod; fi": "vercel-deploy",
 		"while [[ -n $x ]] do git push -f; done": "git-force-push",
+		"for b do git push --force origin $b; done": "git-force-push",
+		"select b do git push --force origin $b; done": "git-force-push",
+		"if if true; then true; fi then git push --force; fi": "git-force-push",
+		"if a; then if b; then c; fi else vercel --prod; fi": "vercel-deploy",
+		"while case x in x) true;; esac do git push -f; done": "git-force-push",
+		"if a; then { b; } else git push -f; fi": "git-force-push",
+		"timeout --signal KILL 60 git push --force": "git-force-push",
+		"timeout --kill-after 5 60 pnpm db:migrate": "db-migrate",
+		"timeout --signal=KILL 60 pnpm db:migrate": "db-migrate",
 		// A variable that ends in } is not that }.
 		"git push origin ${b} do --force": "git-force-push",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-	for (const cmd of ["timeout 5 git status", "for f in a b; do echo $f; done", "echo do it && git push"]) assert.equal(rule(cmd), null, cmd);
+	for (const cmd of ["timeout 5 git status", "for f in a b; do echo $f; done", "echo do it && git push", "for f do echo $f; done", "git commit -m fix && git push origin done-else"]) assert.equal(rule(cmd), null, cmd);
 });
