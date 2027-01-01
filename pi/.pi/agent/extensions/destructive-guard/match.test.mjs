@@ -513,6 +513,34 @@ test("a substitution inside double quotes runs, so it is checked", () => {
 	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
 });
 
+// The reading of quotes in scanQuotes() may pass over a shell call only as
+// text inside a string it is sure of, and never hides a plain command: these
+// asked before dotfiles#134 and must keep asking however the quotes pair.
+test("a quote the scanner cannot be sure of never hides a command", () => {
+	const cases = {
+		// An apostrophe in a heredoc body that is not stripped, or in a comment.
+		"cat <<$TAG\ndon't\nX\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"(echo a)# don't\nbash -c \"vercel --prod\"; echo 'x'": "vercel-deploy",
+		"echo hi # the 'quoted thing\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"echo ok # don't\necho ' x '\nbash -c \"git push --force\"\necho 'y'": "git-force-push",
+		// A `#` that is not a comment, with a string that opens on its line.
+		'[[ $1 =~ ^(#|$) ]] || note="first\nsecond"; vercel --prod; echo "done"': "vercel-deploy",
+		'ls my\\ #1 "a\nb"; vercel --prod; echo "c"': "vercel-deploy",
+		'x="$(echo a # it\'s\n)"; vercel --prod; echo "y"': "vercel-deploy",
+		"echo $((1<<4))\ngit push --force": "git-force-push",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	// Heredoc delimiters that were not read before: the body is data, the line after it is not.
+	for (const d of ["\\EOF", "'1'", '"END NOTES"']) {
+		const end = d.replace(/^\\|['"]/g, "");
+		assert.equal(rule(`cat <<${d}\ndon't run git push --force\n${end}\nbash -c "vercel --prod"\necho 'ok'`), "vercel-deploy", d);
+		assert.equal(rule(`cat <<${d}\ndon't run git push --force\n${end}\necho 'ok'`), null, d);
+	}
+	// A mention after a comment with an apostrophe still asks: the false ask stays where the pairing is in doubt.
+	assert.equal(rule("# don't\ngit commit -m \"docs: bash -c 'vercel --prod' asks\""), "vercel-deploy");
+	assert.equal(rule("git commit -m \"docs: guard\n\nbash -c 'vercel --prod' now asks\""), null);
+});
+
 // Known limit, named in the header of match.mjs: the matcher does not read a
 // command handed to another host or program as a string. Pinned so a change
 // here is a decision. The forms that say `bash -c` inside the string asked

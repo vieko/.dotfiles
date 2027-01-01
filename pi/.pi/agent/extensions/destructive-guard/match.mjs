@@ -174,9 +174,9 @@ export function isEnvFile(p) {
 
 /**
  * Drop heredoc bodies: they are data, not commands. The delimiter is read as
- * one word (`END-NOTES`, `EOF.1`): cut at the hyphen it never matched its
- * closing line, and every line after it was dropped with the body. A
- * here-string (`<<< word`) opens no body.
+ * one word (`END-NOTES`, `EOF.1`, `\EOF`) or one quoted string (`'END NOTES'`):
+ * cut at the hyphen it never matched its closing line, and every line after
+ * it was dropped with the body. A here-string (`<<< word`) opens no body.
  */
 function stripHeredocs(cmd) {
 	const lines = cmd.split("\n");
@@ -188,8 +188,8 @@ function stripHeredocs(cmd) {
 			continue;
 		}
 		out.push(line);
-		const m = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w.-]*)\1/.exec(line);
-		if (m) end = m[2];
+		const m = /(?<!<)<<(?!<)-?\s*(?:(['"])([^'"\n]+)\1|\\?([A-Za-z_][\w.-]*))/.exec(line);
+		if (m) end = m[2] ?? m[3];
 	}
 	return out.join("\n");
 }
@@ -200,11 +200,21 @@ function stripHeredocs(cmd) {
  * reads them: a `\` escapes outside single quotes, `$'…'` takes escapes, a
  * `#` comment runs to the end of its line, a `"` inside "$(…)" belongs to the
  * substitution, and a quote that never closes is plain text.
+ *
+ * This reading only adds to what the matcher checks, with one exception: a
+ * shell call that lies inside a string is passed over as text (unquote()).
+ * `doubt` guards that. It is where the pairing stops being sure: a quote
+ * that opens straight after a letter or digit (the apostrophe of `don't` in
+ * a heredoc body that was not stripped), or a comment with a quote in it.
+ * From there on a "string" may be the gap between two real ones.
  */
 function scanQuotes(cmd) {
 	const n = cmd.length;
 	const spans = [];
 	const subs = [];
+	let doubt = n;
+	let top = 0; // where the top-level string being read opens
+	const midWord = (i) => /\w/.test(cmd[i - 1] ?? "");
 	// Each reader starts on its opener and returns the index after its closer,
 	// or -1 when the command ends first.
 	const single = (i) => {
@@ -240,31 +250,39 @@ function scanQuotes(cmd) {
 			if (c === ")") return i + 1;
 			if (c === "\\") i += 2;
 			else if (c === "'" || c === '"' || c === "(") {
+				if (c !== "(" && midWord(i)) doubt = Math.min(doubt, top);
 				i = c === "'" ? single(i) : c === '"' ? double(i) : paren(i);
 				if (i < 0) return -1;
 			} else i++;
 		}
 		return -1;
 	};
+	let escaped = -1;
 	for (let i = 0; i < n; ) {
 		const c = cmd[i];
-		if (c === "\\") i += 2;
-		else if (c === "#" && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
-			const end = cmd.indexOf("\n", i);
-			i = end < 0 ? n : end;
+		if (c === "\\") {
+			escaped = i + 1;
+			i += 2;
+		} else if (c === "#" && i - 1 !== escaped && (i === 0 || /[\s;&|]/.test(cmd[i - 1]))) {
+			const nl = cmd.indexOf("\n", i);
+			const end = nl < 0 ? n : nl;
+			if (/['"]/.test(cmd.slice(i, end))) doubt = Math.min(doubt, i);
+			i = end;
 		} else if (c === "'" || c === '"') {
 			const kept = subs.length;
+			top = i;
 			const end = c === "'" ? single(i) : double(i);
 			if (end < 0) {
 				subs.length = kept;
 				i++;
 			} else {
+				if (midWord(i)) doubt = Math.min(doubt, i);
 				spans.push([i, end]);
 				i = end;
 			}
 		} else i++;
 	}
-	return { spans, subs };
+	return { spans, subs, doubt };
 }
 
 /**
@@ -278,7 +296,7 @@ function scanQuotes(cmd) {
  * because it is usually a search pattern (`grep -rn '.pi/agent/auth.json' docs`).
  */
 function unquote(cmd) {
-	const { spans, subs } = scanQuotes(cmd);
+	const { spans, subs, doubt } = scanQuotes(cmd);
 	const inner = [...subs];
 	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
 	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
@@ -288,31 +306,29 @@ function unquote(cmd) {
 			const end = m.index + m[0].length;
 			const around = spans.find(([a, b]) => m.index > a && m.index < b);
 			if (around) {
-				// The call starts inside a string. It is only text when all of it
-				// is: one that runs past the string's end means the quotes were
-				// paired wrongly here (an apostrophe in a comment or in a heredoc
-				// body that was not stripped), so it is checked. Either way the
-				// search goes on one character later, so this match cannot swallow a
-				// call that follows it.
-				if (end > around[1] - 1) inner.push(m[2]);
+				// The call starts inside a string. It is text, and passed over, only
+				// when all of it lies inside and the string opens before any doubt
+				// about the pairing. The search goes on one character later, so this
+				// match cannot swallow a call that follows it.
+				if (around[0] >= doubt || end > around[1] - 1) inner.push(m[2]);
 				re.lastIndex = m.index + 1;
 				continue;
 			}
-			// The script is the whole string bash reads, which the pattern cuts
-			// short at a `"` inside a "$(…)": bash -c "cd $(dirname "$f") && …".
+			inner.push(m[2]);
+			// The pattern stops at the first `"`, which cuts a script short at a quote
+			// inside its "$(…)": bash -c "cd $(dirname "$f") && …". The string bash
+			// reads there is checked too.
 			const open = end - m[2].length - 2;
 			const script = spans.find(([a]) => a === open);
-			inner.push(script ? cmd.slice(script[0] + 1, script[1] - 1) : m[2]);
-			if (script) re.lastIndex = Math.max(end, script[1]);
+			if (script && script[1] > end) inner.push(cmd.slice(script[0] + 1, script[1] - 1));
 		}
-	let blanked = "";
-	let at = 0;
-	for (const [a, b] of spans) {
-		const s = cmd.slice(a + 1, b - 1);
-		blanked += cmd.slice(at, a) + (/^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""');
-		at = b;
-	}
-	return { blanked: blanked + cmd.slice(at), inner };
+	// Blanking pairs quotes with its own pattern, not with the spans above, so
+	// a difference between the two can only add a check.
+	const blanked = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => {
+		const s = q.slice(1, -1);
+		return /^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""';
+	});
+	return { blanked, inner };
 }
 
 /** Split into simple commands at operators, newlines, and subshell openers. */
