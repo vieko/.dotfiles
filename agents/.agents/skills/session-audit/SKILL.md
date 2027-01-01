@@ -177,6 +177,13 @@ converges on pi-reported $ and the repricing note can be dropped.
    2026-12 on chaos: 47 asks and 1 block (merge-bypass); 44 asks were
    `no-ui`, and 22 were Vercel listings the matcher passes since
    dotfiles#127.
+   The **Hook failures** line counts calls that went ahead unchecked
+   because the hook exited non-zero (`error`) or passed its time limit
+   (`timeout`). The hook fails open, so any number above zero is a
+   finding: report the first and last time, the dirs and the error text.
+   An error can only show since the settings command stopped ending in
+   `|| true` (2027-01); before that, only timeouts were recorded, and
+   chaos had none in 2026-12.
 15. **Time** (since 2026-12-22). Pi records `durationMs` on assistant
    turns and tool results. The section splits wall time into model,
    tools and typed reply gaps under 1 h, by attended (more than 2 user

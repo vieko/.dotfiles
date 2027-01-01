@@ -103,7 +103,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; [ -f \"$f\" ] && node \"$f\" || true",
+            "command": "f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; node \"$f\" || { echo \"destructive-guard is OFF: the hook exited $? ($f)\" >&2; exit 1; }",
             "timeout": 5
           }
         ]
@@ -137,6 +137,15 @@
             "type": "command",
             "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/guard-selftest.sh --hook",
+            "timeout": 15
           }
         ]
       }

@@ -44,12 +44,15 @@ Rules that apply on every edit. Layout, rationale, and bootstrap steps are in
   `claude/.claude/setup-claude.sh`.
 - **`claude/`** tracks Claude Code `settings.base.json`,
   `hosts/settings.<host>.json`, `setup-claude.sh`, `agents/`,
-  and `statusline.sh`. It does not track the generated `settings.json`. Change
+  `statusline.sh` and `guard-selftest.sh`. It does not track the generated
+  `settings.json`. Change
   `settings.base.json` or a host fragment, then run
   `claude/.claude/setup-claude.sh`. Runtime writes to `settings.json`
   (/model, /effort, "always allow", `rex skill setup`) are carried over
   and listed on each run; promote them into a tracked file, or drop them
-  with `--reset`.
+  with `--reset`. `guard:OFF!` in the status line means the destructive
+  guard's hook is not checking calls: run `~/.claude/guard-selftest.sh` for
+  the reason (`docs/agent-packages.md`, "Guard self-test").
 - **Rules as checks.** `.githooks/checks.sh` runs the unit tests, the
   verbs sync check, shellcheck, and the extension typecheck. CI
   (`.github/workflows/checks.yml`) and the `pre-push` hook both run it;
