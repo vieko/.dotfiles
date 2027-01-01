@@ -52,7 +52,9 @@ const RUNNABLE = new Set(["drizzle-kit", "prisma", "changeset", "vercel", "vc"])
  * matched by file name wherever the script is run from and however it is
  * started (`bash <path>`, an absolute path, after `cd`, in a chain). This is
  * the only gate: Claude Code's settings had an ask rule for the plain relative
- * form until 2026-12-31. A form that only reads passes (wrapperReads).
+ * form until 2026-12-31. That rule also held when the hook did not answer (it
+ * fails open); nothing does now, for these scripts as for every other rule
+ * here. A form that only reads passes (wrapperReads).
  */
 const WRITER_SCRIPTS = new Set(["db-run.sh", "db-run-dev.sh", "matchups-push-run.sh"]);
 
@@ -202,7 +204,9 @@ function unquote(cmd) {
 function segments(cmd) {
 	return cmd
 		// Braces only where they group commands, not in {owner}/{repo} or a variable.
-		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|\bthen\b|\bdo\b|\belse\b/)
+		// then, do and else only where a command can start: `; do`, not /tmp/to-do.txt
+		// or a branch named do-x, which cut the command and hid what came after.
+		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()])\s*)(?:then|do|else)(?=\s|$)/)
 		.map((s) => s.trim())
 		.filter(Boolean);
 }
@@ -213,7 +217,12 @@ function words(seg) {
 	for (;;) {
 		if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
 		else if (w.length && (WRAPPERS.has(w[0]) || KEYWORDS.has(w[0]))) w = w.slice(1);
-		else if (w[0] === "timeout" || w[0] === "gtimeout") w = w.slice(/^\d/.test(w[1] ?? "") ? 2 : 1);
+		else if (w[0] === "timeout" || w[0] === "gtimeout") {
+			// timeout [-k 5] [-s KILL] [--foreground] 60 command
+			let i = 1;
+			while (i < w.length && w[i].startsWith("-")) i += w[i] === "-k" || w[i] === "-s" ? 2 : 1;
+			w = w.slice(/^\d/.test(w[i] ?? "") ? i + 1 : i);
+		}
 		else if (w[0] === "xargs") {
 			let i = 1;
 			while (i < w.length && w[i].startsWith("-")) i += /^-[nILPsEd]$/.test(w[i]) ? 2 : 1;
@@ -264,31 +273,54 @@ function writerScript(w) {
 	return null;
 }
 
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,.\/~-]+$/;
+const REDIRECT = /^\d*>{1,2}(&\d|[\w.\/~-]*)$/; // 2>&1, >/dev/null, 2>
+
 /**
  * A wrapper run in a form that only reads: `db-run.sh migrate --dry-run`,
  * `db-run.sh dismiss <ids>` without --write, `matchups-push-run.sh <file>
  * --dry-run`. The wrappers hand their arguments to the scripts below, so the
- * same flags decide. It must be run plainly: `source`, and a shell with an
- * option (`bash -x` would trace the database URL), still ask. So does a
- * command in no set (`pull`) and a call with no command.
+ * same flags decide. Anything this cannot read as exactly that asks:
+ *
+ *   - not run plainly: `source`, a shell with an option (`bash -x` traces the
+ *     database URL), an env assignment in front (`SHELLOPTS=xtrace`), or a
+ *     wrapper other than `timeout <n>`;
+ *   - a command in no set (`pull`), or no command;
+ *   - --dry-run only in a trailing comment (`migrate # --dry-run was clean`);
+ *   - dismiss or undo, which are safe only while --write is absent, with a
+ *     word that is not plain text (a variable or a quote may hold --write), or
+ *     with --write anywhere in the whole command (the segment may have been
+ *     cut before it).
+ * @param {string[]} w      the segment's words, wrappers removed
+ * @param {string} script   the wrapper's file name
+ * @param {string} raw      the segment as written
+ * @param {string} [text]   the whole command, before quotes are blanked
  */
-function wrapperReads(w, script) {
+function wrapperReads(w, script, raw, text) {
+	const r = raw.split(/\s+/).filter(Boolean);
+	const lead = r.length - w.length;
+	if (lead !== 0 && !(lead === 2 && /^g?timeout$/.test(r[0]) && /^\d/.test(r[1]))) return false;
 	const i = w.findIndex((x) => x.replace(/^.*\//, "") === script);
 	if (i > 1 || (i === 1 && !SHELLS.has(w[0]))) return false;
-	const args = w.slice(i + 1);
+	let args = w.slice(i + 1);
+	const comment = args.findIndex((x) => x.startsWith("#"));
+	if (comment >= 0) args = args.slice(0, comment);
 	if (script === "matchups-push-run.sh") return args.includes("--dry-run");
-	return !dbCommandWrites(args.find((x) => !x.startsWith("-")), args, true);
+	const command = args.find((x) => !x.startsWith("-"));
+	if (DB_SCRIPT_ON.has(command) && (text === undefined || text.includes("--write") || !args.every((x) => PLAIN_WORD.test(x) || REDIRECT.test(x)))) return false;
+	return !dbCommandWrites(command, args, true);
 }
 
 /** A database script run by its file or package.json name, in a form that writes. */
 function dbScript(w) {
-	if (w.includes("--help")) return null;
 	let i = w.findIndex((x) => /(^|\/)(records-db|matchups-push)\.ts$/.test(x));
 	let name;
 	let command;
 	if (i >= 0) {
-		// tsx or node runs it; eslint, prettier or `node --check` only read it.
-		if (!w.slice(0, i).some((x) => /^(tsx|node)(@|$)/.test(x)) || w.includes("--check")) return null;
+		// tsx or node runs it; eslint, prettier or `node --check <file>` only read it.
+		// records-db.ts takes its first word as the command and reads no --help or
+		// --check, so `import --help` imports: a flag after the file changes nothing.
+		if (!w.slice(0, i).some((x) => /^(tsx|node)(@|$)/.test(x)) || w.slice(0, i).includes("--check")) return null;
 		name = w[i].replace(/^.*\//, "");
 		command = name === "matchups-push.ts" ? "matchups-push" : w.slice(i + 1).find((x) => !x.startsWith("-"));
 	} else if (PKG.has(w[0])) {
@@ -396,7 +428,7 @@ function checkWords(w, raw, opts = {}) {
 	if (prog === "approvals" && w.slice(1).some((x) => x === "approve" || x === "deny")) return SELF;
 
 	const script = writerScript(w);
-	if (script && !wrapperReads(w, script)) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
+	if (script && !wrapperReads(w, script, raw, opts.text)) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
 
 	if (prog === "git") {
 		const { sub, args } = gitArgs(w);
@@ -542,7 +574,7 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	for (const seg of segments(blanked)) {
 		const w = words(seg);
 		if (SHELLS.has(w[0]) && !writerScript(w)) continue; // its -c script is checked via `inner`
-		const hit = checkWords(w, seg, opts);
+		const hit = checkWords(w, seg, { ...opts, text: stripped });
 		if (hit && (!best || hit.tier === "never")) best = hit;
 		if (best?.tier === "never") return best;
 	}
