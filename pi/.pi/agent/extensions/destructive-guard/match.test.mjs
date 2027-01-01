@@ -114,6 +114,86 @@ test("heredoc bodies are data", () => {
 	assert.equal(rule(`${notes}\ngit push -f`), "git-force-push");
 });
 
+test("a << that opens no heredoc, or a delimiter with a hyphen, does not hide the lines after it", () => {
+	// An unquoted delimiter with a hyphen or a dot is one word.
+	for (const d of ["END-NOTES", "EOF.1", "-\tEND-NOTES"]) {
+		const end = d.replace(/^-\t/, "");
+		assert.equal(rule(`cat <<${d}\ngit push --force\ndon't run vercel --prod\n${end}\necho ok`), null, d);
+		assert.equal(rule(`cat <<${d}\nnotes\n${end}\ngit push --force`), "git-force-push", d);
+	}
+	// A quoted one is read only as a plain name, as before: its body still asks.
+	assert.equal(rule("cat <<'END-NOTES'\ngit push --force\nEND-NOTES"), "git-force-push");
+	const cases = {
+		// A here-string and a conflict marker open no body.
+		"grep x <<< foo\ngit push --force": "git-force-push",
+		"grep x <<<foo\nfoo\nvercel --prod": "vercel-deploy",
+		"perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push --force": "git-force-push",
+		'grep -c "<<<<<<< HEAD" f.ts; git add -A\npnpm db:migrate': "db-migrate",
+		// Nor does a << that is only text in a string.
+		'grep -rn "<<" "$dir"\ngit push --force': "git-force-push",
+		'[[ "$op" == "<<" ]] && x="y"\nvercel --prod': "vercel-deploy",
+		"grep -c '<<' 'notes.md'\nvercel --prod": "vercel-deploy",
+		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
+		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
+		"echo $((1<<4))\ngit push --force": "git-force-push",
+		// The older reading of a << is checked too, so what it kept still asks:
+		// the name up to the hyphen or dot closes a body that is none,
+		"grep -n 'cout <<endl.' src/a.cc\nendl\nvercel --prod": "vercel-deploy",
+		'echo "a <<b-c"\nb\nvercel --prod': "vercel-deploy",
+		// a here-string is not skipped in favour of a later << on its line,
+		'grep x <<<foo; echo "a <<BAR"\nfoo\ngit push --force': "git-force-push",
+		"grep -c '<<<<<<< HEAD' f; echo \"x << y\"\nHEAD\ngit push --force": "git-force-push",
+		// and a line shown again does not close an apostrophe over a command.
+		"# don't forget\ngit push --force\ngrep x <<< foo\necho 'done'": "git-force-push",
+		"don't\npnpm db:migrate\n<<<<<<< HEAD\necho ok'\nQ": "db-migrate",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	assert.equal(checkCommand("perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push origin x", { inbox: true })?.rule, "inbox-write");
+});
+
+test("a shell finds its -c script after other options", () => {
+	const cases = {
+		"bash -c 'vercel --prod'": "vercel-deploy",
+		"bash -xc 'vercel --prod'": "vercel-deploy",
+		"bash -lc 'vercel --prod'": "vercel-deploy",
+		"bash -x -c 'vercel --prod'": "vercel-deploy",
+		"bash -o pipefail -c 'vercel --prod'": "vercel-deploy",
+		"bash --norc -c 'vercel --prod'": "vercel-deploy",
+		"bash -euo pipefail -c 'git push --force'": "git-force-push",
+		"bash -x -c '.claude/scripts/db-run.sh migrate'": "writer-script",
+		"bash --noprofile --norc -e -o pipefail -lc \"pnpm db:migrate\"": "db-migrate",
+		"bash -Ec 'git push --force'": "git-force-push",
+		"zsh -i -c 'git push -f'": "git-force-push",
+		"sh +x -c 'vercel --prod'": "vercel-deploy",
+		"timeout 60 bash -x -c 'vercel --prod'": "vercel-deploy",
+		"cd /r && bash -e -c 'cd web && vercel --prod'": "vercel-deploy",
+		"bash -x script.sh; bash -c 'vercel --prod'": "vercel-deploy",
+		"bash -v foo -c 'echo hi'; bash -c 'git push --force'": "git-force-push",
+		"bash -x .claude/scripts/db-run.sh migrate": "writer-script",
+		// A call inside the script of a call with options is still found.
+		'sh -x -c "cd app; bash -c "vercel --prod""': "vercel-deploy",
+		'bash -euo pipefail -c "bash -c "vercel --prod""': "vercel-deploy",
+		"bash -x -c \"echo\" && eval 'git push --force'": "git-force-push",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	const start = performance.now();
+	assert.equal(rule(`${"bash -x ".repeat(16000)}-c 'vercel --prod'`), "vercel-deploy");
+	assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
+	for (const cmd of ["bash -x -c 'echo hi'", "bash -euo pipefail -c 'pnpm test'", "bash -x script.sh", "sh -e deploy.sh && git commit -c 'x'"]) assert.equal(rule(cmd), null, cmd);
+	// A quoted string of the next command, or of a script's own -c, is not the shell's script.
+	const notScripts = [
+		"bash --version; grep -c 'vercel --prod' notes.md",
+		"bash --version\nrg -c 'git push --force' docs",
+		"sh -e\ngit -c 'rm -rf /' status",
+		"bash -x run.sh --env prod -c 'git push --force'",
+		"bash -x tools/run -c 'vercel --prod'",
+		"bash --norc | grep -c 'vercel --prod'",
+		"(bash -e) && git -c 'pnpm db:migrate' log",
+	];
+	for (const cmd of notScripts) assert.equal(rule(cmd), null, cmd);
+	assert.equal(rule("bash --rcfile ~/.x -O extglob +o posix -c 'git push --force'"), "git-force-push");
+});
+
 test("tiers", () => {
 	assert.equal(tier("rm -rf ~"), "never");
 	assert.equal(tier("git push -f"), "confirm");

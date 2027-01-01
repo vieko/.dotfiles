@@ -163,8 +163,20 @@ export function isEnvFile(p) {
 	return ENV_FILE.test(s) && !ENV_TEMPLATE.test(s);
 }
 
-/** Drop heredoc bodies: they are data, not commands. */
-function stripHeredocs(cmd) {
+/**
+ * Drop heredoc bodies: they are data, not commands.
+ *
+ * There are two readings of where a body starts. The older one takes
+ * `<<< word` and `<<<<<<< HEAD` for openers and cuts a delimiter at its hyphen
+ * (`END` for `END-NOTES`), so the closing line never comes and every later
+ * line of the command is dropped with the "body". The strict one opens no
+ * body for `<<<` and reads an unquoted delimiter as one word (`END-NOTES`,
+ * `EOF.1`). checkCommand() runs both.
+ */
+function stripHeredocs(cmd, strict) {
+	const opener = strict
+		? /(?<!<)<<(?!<)-?\s*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\1|()([A-Za-z_][\w.-]*))/
+		: /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
 	const lines = cmd.split("\n");
 	const out = [];
 	let end = null;
@@ -174,14 +186,15 @@ function stripHeredocs(cmd) {
 			continue;
 		}
 		out.push(line);
-		const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
-		if (m) end = m[2];
+		const m = opener.exec(line);
+		if (m) end = m[2] ?? m[4];
 	}
 	return out.join("\n");
 }
 
 /**
- * Pull out the script of `bash -c '...'` and `eval "..."` so it is checked as
+ * Pull out the script of `bash -c '...'` (also after other options:
+ * `bash -x -c`, `bash -euo pipefail -c`) and `eval "..."` so it is checked as
  * a command, then blank every quoted string so its words cannot match. A
  * quoted path (`gh api "repos/o/r/rulesets"`) means the same without its quotes,
  * so it is kept; a credential path is not, because it is usually a search
@@ -189,9 +202,23 @@ function stripHeredocs(cmd) {
  */
 function unquote(cmd) {
 	const inner = [];
-	const shellC = /\b(?:bash|sh|zsh|dash)\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
+	// Options before -c: -x, --norc, -euo pipefail. They stay on the shell's
+	// line and inside its command (no newline, `;`, `&`, `|` or parenthesis),
+	// and only an option that takes a value (-o, -O, --rcfile, --init-file) is
+	// followed by one: in `bash -x run.sh -c '…'` the -c belongs to run.sh. At
+	// most eight, so a long run of option-like words cannot make the search slow.
+	const shellC =
+		/\b(?:bash|sh|zsh|dash)(?:[^\S\n]+(?:(?:[-+][a-zA-Z]*[oO]|--(?:rcfile|init-file))[^\S\n]+(?![-+'"])[^\s;&|()]+|[-+][^\s;&|()]+)){0,8}?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
-	for (const re of [shellC, evalRe]) for (const m of cmd.matchAll(re)) inner.push(m[2]);
+	// The search goes on one character after each match, not after its end:
+	// with options allowed, a call can match from further left than it used
+	// to and would otherwise swallow a call inside its script that was found
+	// before (`sh -x -c "cd app; bash -c "vercel --prod""`).
+	for (const re of [shellC, evalRe])
+		for (let m = re.exec(cmd); m; m = re.exec(cmd)) {
+			inner.push(m[2]);
+			re.lastIndex = m.index + 1;
+		}
 	const blanked = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => {
 		const s = q.slice(1, -1);
 		return /^[\w./:@=$~+{}-]*\/[\w./:@=$~+{}-]*$/.test(s) && !isSecretPath(s) ? s : '""';
@@ -518,7 +545,22 @@ function checkWords(w, raw, opts = {}) {
  */
 export function checkCommand(command, opts = {}, depth = 0) {
 	if (typeof command !== "string" || !command.trim() || depth > 3) return null;
-	const stripped = stripHeredocs(command).replace(/\\\n/g, " ");
+	// Both readings of the heredocs are checked and a hit in either counts.
+	// The strict one shows the lines the older one dropped. The older one
+	// stays because more text can also hide a command: a line shown again may
+	// close an apostrophe that a comment left open (`# don't`), and blanking
+	// then takes everything between the two.
+	const older = stripHeredocs(command, false);
+	const strict = stripHeredocs(command, true);
+	const first = checkStripped(older, opts, depth);
+	if (first?.tier === "never" || strict === older) return first;
+	const second = checkStripped(strict, opts, depth);
+	return second?.tier === "never" ? second : (first ?? second);
+}
+
+/** checkCommand() for one reading of the heredocs. */
+function checkStripped(reading, opts, depth) {
+	const stripped = reading.replace(/\\\n/g, " ");
 	const self = approvalSelf(stripped);
 	if (self) return self;
 	const { blanked: text, inner } = unquote(stripped);
