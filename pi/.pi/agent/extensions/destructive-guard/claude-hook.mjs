@@ -34,8 +34,9 @@ process.stdin.on("end", () => {
 		if (!hit) process.exit(0);
 		const never = hit.tier === "never";
 		// `Bash` is Claude Code's name for the shell tool; fx calls it `shell` and has no `!` prefix.
-		const byHand = tool_name === "Bash" ? " If this session cannot ask, give the user the exact command, ready to run with the `!` prefix, and go on with the rest." : "";
-		const tail = hit.hint ? ` ${hit.hint}` : never ? " Never run by an agent here; the user runs it by hand." : byHand;
+		// Not for a credential read: `!` runs in the session, so the contents would land in the transcript.
+		const byHand = !never && tool_name === "Bash" && hit.rule !== "secret-read" ? " If this session cannot ask, give the user the exact command, ready to run with the `!` prefix, and go on with the rest." : "";
+		const tail = (hit.hint ? ` ${hit.hint}` : never ? " Never run by an agent here; the user runs it by hand." : "") + byHand;
 		const reason = `destructive-guard (${hit.rule}): ${hit.reason}.${tail}`;
 		process.stdout.write(
 			JSON.stringify({

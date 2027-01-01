@@ -22,6 +22,11 @@ test("the ! prefix is not offered where it does not apply", () => {
 	const fx = run({ tool_name: "shell", tool_input: { command: "pnpm db:migrate" } });
 	assert.equal(fx.permissionDecision, "ask");
 	assert.doesNotMatch(fx.permissionDecisionReason, /prefix/);
+	// ! runs in the session: a credential read there puts the contents in the transcript.
+	const secret = run({ tool_name: "Bash", tool_input: { command: "cat ~/.aws/credentials" } });
+	assert.equal(secret.permissionDecision, "ask");
+	assert.match(secret.permissionDecisionReason, /^destructive-guard \(secret-read\)/);
+	assert.doesNotMatch(secret.permissionDecisionReason, /prefix/);
 	const edit = run({ tool_name: "Write", tool_input: { file_path: "/tmp/app/.env.local", content: "A=1" } });
 	assert.equal(edit.permissionDecision, "ask");
 	assert.doesNotMatch(edit.permissionDecisionReason, /prefix/);
