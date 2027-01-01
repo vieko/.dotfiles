@@ -8,6 +8,12 @@
  *   never    permissionDecision "deny"
  *   confirm  permissionDecision "ask": a prompt even in auto mode
  *
+ * A session that cannot prompt (`cu` sets denyInsteadOfPrompting; a background
+ * agent) turns the "ask" into a denial and shows the agent the reason. So a
+ * Claude Code shell command's reason ends with the way on: hand the user the
+ * exact command for the `!` prefix, which runs it in the session. On chaos in
+ * 2026-12, 44 of 47 asks ended as that denial.
+ *
  * Fails open: a parse error or a crash allows the call, so a broken hook
  * cannot stop every session. `PI_DESTRUCTIVE_GUARD=off` turns it off.
  */
@@ -27,7 +33,9 @@ process.stdin.on("end", () => {
 		const hit = checkToolCall(tool_name, tool_input ?? {}, { cwd });
 		if (!hit) process.exit(0);
 		const never = hit.tier === "never";
-		const tail = hit.hint ? ` ${hit.hint}` : never ? " Never run by an agent here; the user runs it by hand." : "";
+		// `Bash` is Claude Code's name for the shell tool; fx calls it `shell` and has no `!` prefix.
+		const byHand = tool_name === "Bash" ? " If this session cannot ask, give the user the exact command, ready to run with the `!` prefix, and go on with the rest." : "";
+		const tail = hit.hint ? ` ${hit.hint}` : never ? " Never run by an agent here; the user runs it by hand." : byHand;
 		const reason = `destructive-guard (${hit.rule}): ${hit.reason}.${tail}`;
 		process.stdout.write(
 			JSON.stringify({
