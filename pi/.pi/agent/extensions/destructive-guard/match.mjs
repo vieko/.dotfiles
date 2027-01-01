@@ -173,10 +173,10 @@ export function isEnvFile(p) {
 }
 
 /**
- * Drop heredoc bodies: they are data, not commands. The delimiter is read as
- * one word (`END-NOTES`, `EOF.1`, `\EOF`) or one quoted string (`'END NOTES'`):
- * cut at the hyphen it never matched its closing line, and every line after
- * it was dropped with the body. A here-string (`<<< word`) opens no body.
+ * Drop heredoc bodies: they are data, not commands. An unquoted delimiter is
+ * read as one word (`END-NOTES`, `EOF.1`): cut at the hyphen it never matched
+ * its closing line, and every line after it was dropped with the body. A
+ * here-string (`<<< word`) and a conflict marker (`<<<<<<< HEAD`) open no body.
  */
 function stripHeredocs(cmd) {
 	const lines = cmd.split("\n");
@@ -188,7 +188,7 @@ function stripHeredocs(cmd) {
 			continue;
 		}
 		out.push(line);
-		const m = /(?<!<)<<(?!<)-?\s*(?:(['"])([^'"\n]+)\1|\\?([A-Za-z_][\w.-]*))/.exec(line);
+		const m = /(?<!<)<<(?!<)-?\s*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\1|([A-Za-z_][\w.-]*))/.exec(line);
 		if (m) end = m[2] ?? m[3];
 	}
 	return out.join("\n");
@@ -201,20 +201,24 @@ function stripHeredocs(cmd) {
  * `#` comment runs to the end of its line, a `"` inside "$(…)" belongs to the
  * substitution, and a quote that never closes is plain text.
  *
- * This reading only adds to what the matcher checks, with one exception: a
- * shell call that lies inside a string is passed over as text (unquote()).
- * `doubt` guards that. It is where the pairing stops being sure: a quote
- * that opens straight after a letter or digit (the apostrophe of `don't` in
- * a heredoc body that was not stripped), or a comment with a quote in it.
- * From there on a "string" may be the gap between two real ones.
+ * This is not a shell parser, and unquote() does not lean on it as one: what
+ * it finds adds checks, and it takes a check away only in a command with
+ * nothing in it that this reading could get wrong.
  */
 function scanQuotes(cmd) {
 	const n = cmd.length;
 	const spans = [];
 	const subs = [];
-	let doubt = n;
-	let top = 0; // where the top-level string being read opens
-	const midWord = (i) => /\w/.test(cmd[i - 1] ?? "");
+	// Strings and substitutions open around the reader. Past the limit the
+	// outermost string counts as unclosed, so a deep one cannot overflow the stack.
+	let depth = 0;
+	const nest = (read) => (i) => {
+		if (depth >= 40) return -1;
+		depth++;
+		const end = read(i);
+		depth--;
+		return end;
+	};
 	// Each reader starts on its opener and returns the index after its closer,
 	// or -1 when the command ends first.
 	const single = (i) => {
@@ -225,7 +229,10 @@ function scanQuotes(cmd) {
 		}
 		return -1;
 	};
-	const double = (i) => {
+	const double = nest((i) => {
+		// Only a substitution of a top-level string is kept: checkCommand()
+		// reads it as a command and finds the ones inside it there.
+		const keep = depth === 1;
 		for (i++; i < n; ) {
 			const c = cmd[i];
 			if (c === '"') return i + 1;
@@ -233,30 +240,33 @@ function scanQuotes(cmd) {
 			else if (c === "$" && cmd[i + 1] === "(") {
 				const end = paren(i + 1);
 				if (end < 0) return -1;
-				subs.push(cmd.slice(i + 2, end - 1));
+				if (keep) subs.push(cmd.slice(i + 2, end - 1));
 				i = end;
 			} else if (c === "`") {
 				const end = cmd.indexOf("`", i + 1);
 				if (end < 0) return -1;
-				subs.push(cmd.slice(i + 1, end));
+				if (keep) subs.push(cmd.slice(i + 1, end));
 				i = end + 1;
 			} else i++;
 		}
 		return -1;
-	};
-	const paren = (i) => {
+	});
+	const paren = nest((i) => {
+		let open = 1;
 		for (i++; i < n; ) {
 			const c = cmd[i];
-			if (c === ")") return i + 1;
 			if (c === "\\") i += 2;
-			else if (c === "'" || c === '"' || c === "(") {
-				if (c !== "(" && midWord(i)) doubt = Math.min(doubt, top);
-				i = c === "'" ? single(i) : c === '"' ? double(i) : paren(i);
+			else if (c === "'" || c === '"') {
+				i = c === "'" ? single(i) : double(i);
 				if (i < 0) return -1;
-			} else i++;
+			} else {
+				if (c === "(") open++;
+				else if (c === ")" && --open === 0) return i + 1;
+				i++;
+			}
 		}
 		return -1;
-	};
+	});
 	let escaped = -1;
 	for (let i = 0; i < n; ) {
 		const c = cmd[i];
@@ -264,53 +274,63 @@ function scanQuotes(cmd) {
 			escaped = i + 1;
 			i += 2;
 		} else if (c === "#" && i - 1 !== escaped && (i === 0 || /[\s;&|]/.test(cmd[i - 1]))) {
-			const nl = cmd.indexOf("\n", i);
-			const end = nl < 0 ? n : nl;
-			if (/['"]/.test(cmd.slice(i, end))) doubt = Math.min(doubt, i);
-			i = end;
+			const end = cmd.indexOf("\n", i);
+			i = end < 0 ? n : end;
 		} else if (c === "'" || c === '"') {
 			const kept = subs.length;
-			top = i;
 			const end = c === "'" ? single(i) : double(i);
 			if (end < 0) {
 				subs.length = kept;
 				i++;
 			} else {
-				if (midWord(i)) doubt = Math.min(doubt, i);
 				spans.push([i, end]);
 				i = end;
 			}
 		} else i++;
 	}
-	return { spans, subs, doubt };
+	return { spans, subs };
 }
 
 /**
  * Pull out the scripts a command runs from inside its quotes, so each is
  * checked as a command: `bash -c '...'` (also after other options: `bash -x -c`,
  * `bash -euo pipefail -c`), `eval "..."`, and a substitution in a double-quoted
- * string (`x="$(...)"`). A shell call that is only text inside another string
- * (`echo "run bash -c '...'"`) is not one. Then blank every quoted string so
- * its words cannot match. A quoted path (`gh api "repos/o/r/rulesets"`) means
- * the same without its quotes, so it is kept; a credential path is not,
- * because it is usually a search pattern (`grep -rn '.pi/agent/auth.json' docs`).
+ * string (`x="$(...)"`). Then blank every quoted string so its words cannot
+ * match. A quoted path (`gh api "repos/o/r/rulesets"`) means the same without
+ * its quotes, so it is kept; a credential path is not, because it is usually a
+ * search pattern (`grep -rn '.pi/agent/auth.json' docs`).
+ *
+ * A shell call that is only text inside a string is not a script:
+ * `git commit -m "docs: bash -c '...' asks"`. That is the one check this
+ * takes away, and only in a plain command: no `\`, `#`, backtick, `$(` or `<<`
+ * anywhere, no quote that opens in the middle of a word, and no shell or eval
+ * outside the strings that could be handed one to run. In any other command a
+ * shell call asks wherever it stands, as it always did.
  */
 function unquote(cmd) {
-	const { spans, subs, doubt } = scanQuotes(cmd);
+	const { spans, subs } = scanQuotes(cmd);
 	const inner = [...subs];
+	let outside = "";
+	let at = 0;
+	for (const [a, b] of spans) {
+		outside += `${cmd.slice(at, a)} `;
+		at = b;
+	}
+	outside += cmd.slice(at);
+	const plain =
+		!/[\\#`]|\$\(|<</.test(cmd) && !spans.some(([a]) => /\w/.test(cmd[a - 1] ?? "")) && !/\b(?:bash|sh|zsh|dash|eval)\b/.test(outside);
 	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
-	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
+	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?)*?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	for (const re of [shellC, evalRe])
 		for (let m = re.exec(cmd); m; m = re.exec(cmd)) {
 			const end = m.index + m[0].length;
 			const around = spans.find(([a, b]) => m.index > a && m.index < b);
 			if (around) {
-				// The call starts inside a string. It is text, and passed over, only
-				// when all of it lies inside and the string opens before any doubt
-				// about the pairing. The search goes on one character later, so this
-				// match cannot swallow a call that follows it.
-				if (around[0] >= doubt || end > around[1] - 1) inner.push(m[2]);
+				// The call starts inside a string: text when the command is plain
+				// and all of the call lies inside. The search goes on one character
+				// later, so this match cannot swallow a call that follows it.
+				if (!plain || end > around[1] - 1) inner.push(m[2]);
 				re.lastIndex = m.index + 1;
 				continue;
 			}

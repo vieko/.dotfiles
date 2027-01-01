@@ -112,12 +112,14 @@ test("heredoc bodies are data", () => {
 	].join("\n");
 	assert.equal(rule(notes), null);
 	assert.equal(rule(`${notes}\ngit push -f`), "git-force-push");
-	// A delimiter with a hyphen or a dot is one word; a here-string opens no body.
-	for (const d of ["END-NOTES", "'END-NOTES'", '"EOF.1"', "-\tEND-NOTES"]) {
-		const end = d.replace(/^-\t|['"]/g, "");
+	// An unquoted delimiter with a hyphen or a dot is one word; a here-string opens no body.
+	for (const d of ["END-NOTES", "EOF.1", "-\tEND-NOTES"]) {
+		const end = d.replace(/^-\t/, "");
 		assert.equal(rule(`cat <<${d}\ngit push --force\ndon't run vercel --prod\n${end}\necho ok`), null, d);
 		assert.equal(rule(`cat <<${d}\nnotes\n${end}\ngit push --force`), "git-force-push", d);
 	}
+	// A quoted one is read only as a plain name, as before: its body still asks.
+	assert.equal(rule("cat <<'END-NOTES'\ngit push --force\nEND-NOTES"), "git-force-push");
 	assert.equal(rule("grep x <<< foo\ngit push --force"), "git-force-push");
 	assert.equal(rule("grep x <<<foo\nfoo\nvercel --prod"), "vercel-deploy");
 });
@@ -513,39 +515,78 @@ test("a substitution inside double quotes runs, so it is checked", () => {
 	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
 });
 
-// The reading of quotes in scanQuotes() may pass over a shell call only as
-// text inside a string it is sure of, and never hides a plain command: these
-// asked before dotfiles#134 and must keep asking however the quotes pair.
-test("a quote the scanner cannot be sure of never hides a command", () => {
+// A shell call inside a string is passed over as text only in a plain command
+// (see unquote()). Each of these asked before dotfiles#134 and has something
+// in it that the reading of quotes could get wrong, so it must keep asking.
+test("a shell call in a string asks unless the command is plain", () => {
 	const cases = {
 		// An apostrophe in a heredoc body that is not stripped, or in a comment.
 		"cat <<$TAG\ndon't\nX\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"cat <<$TAG\nsay 'hi\nX\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"cat <<---\n- 'a\n---\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"cat <<\\EOF\ndon't\nEOF\nbash -c \"vercel --prod\"\necho 'done'": "vercel-deploy",
+		"cat > n.md <<'1'\ndon't\n1\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
 		"(echo a)# don't\nbash -c \"vercel --prod\"; echo 'x'": "vercel-deploy",
+		"(echo a)# the 'quoted thing\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
+		"(# say 'hi\n bash -c \"vercel --prod\"; echo 'x')": "vercel-deploy",
 		"echo hi # the 'quoted thing\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
 		"echo ok # don't\necho ' x '\nbash -c \"git push --force\"\necho 'y'": "git-force-push",
-		// A `#` that is not a comment, with a string that opens on its line.
+		"# don't\ngit commit -m \"docs: bash -c 'vercel --prod' asks\"": "vercel-deploy",
+		// A script built from quoted pieces, or run by a shell the pattern does not read.
+		"bash -c 'echo '\\''hi'\\''; bash -c \"vercel --prod\"'": "vercel-deploy",
+		"bash -c 'cd '\"$dir\"' && eval \"git push --force\"'": "git-force-push",
+		"sh -c -- \"bash -c 'vercel --prod'\"": "vercel-deploy",
+		"bash -Ec \"eval 'git push --force'\"": "git-force-push",
+		"eval \"$A\" \"bash -c 'vercel --prod'\"": "vercel-deploy",
+		"eval -- \"bash -c 'vercel --prod'\"": "vercel-deploy",
+		"CMD=\"bash -c 'vercel --prod'\"; eval \"$CMD\"": "vercel-deploy",
+		"echo \"bash -c 'vercel --prod'\" | bash": "vercel-deploy",
+		"echo \"bash -c 'vercel --prod'\" | /bin/sh": "vercel-deploy",
+		// A substitution or an escape the scanner reads short or long.
+		"echo \"$(case $x in a) bash -c 'vercel --prod';; esac)\"": "vercel-deploy",
+		"x=\"$(case $m in p) eval 'git push --force';; esac)\"": "git-force-push",
+		"echo \"`echo \\`date\\``\"; bash -c 'vercel --prod'; echo \"ok\"": "vercel-deploy",
+		"x=\"$(foo # (see x\n)\"; bash -c 'vercel --prod'; echo \".\"": "vercel-deploy",
+		"echo \\$'a\\' ; bash -c \"vercel --prod\" ; echo 'x'": "vercel-deploy",
+		"echo $$'a\\' ; bash -c \"vercel --prod\" ; echo 'x'": "vercel-deploy",
+		"echo a'b' \"bash -c 'vercel --prod'\"": "vercel-deploy",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+});
+
+// Blanking pairs quotes with the pattern it always had, whatever scanQuotes()
+// reads, and a `<<` that opens no heredoc drops no line.
+test("the reading of quotes never hides a plain command", () => {
+	const cases = {
 		'[[ $1 =~ ^(#|$) ]] || note="first\nsecond"; vercel --prod; echo "done"': "vercel-deploy",
 		'ls my\\ #1 "a\nb"; vercel --prod; echo "c"': "vercel-deploy",
 		'x="$(echo a # it\'s\n)"; vercel --prod; echo "y"': "vercel-deploy",
 		"echo $((1<<4))\ngit push --force": "git-force-push",
+		'grep -rn "<<" "$dir"\ngit push --force': "git-force-push",
+		'[[ "$op" == "<<" ]] && x="y"\nvercel --prod': "vercel-deploy",
+		"grep -c '<<' 'notes.md'\nvercel --prod": "vercel-deploy",
+		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
+		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
+		"perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push --force": "git-force-push",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-	// Heredoc delimiters that were not read before: the body is data, the line after it is not.
-	for (const d of ["\\EOF", "'1'", '"END NOTES"']) {
-		const end = d.replace(/^\\|['"]/g, "");
-		assert.equal(rule(`cat <<${d}\ndon't run git push --force\n${end}\nbash -c "vercel --prod"\necho 'ok'`), "vercel-deploy", d);
-		assert.equal(rule(`cat <<${d}\ndon't run git push --force\n${end}\necho 'ok'`), null, d);
-	}
-	// A mention after a comment with an apostrophe still asks: the false ask stays where the pairing is in doubt.
-	assert.equal(rule("# don't\ngit commit -m \"docs: bash -c 'vercel --prod' asks\""), "vercel-deploy");
-	assert.equal(rule("git commit -m \"docs: guard\n\nbash -c 'vercel --prod' now asks\""), null);
+});
+
+test("deep nesting neither crashes the matcher nor slows it", () => {
+	const parens = `echo "$(${"(".repeat(12000)}${")".repeat(12000)})"; vercel --prod`;
+	assert.equal(rule(parens), "vercel-deploy");
+	const strings = `echo ${'"$(echo '.repeat(300)}x${')"'.repeat(300)}; vercel --prod`;
+	const start = performance.now();
+	assert.equal(rule(strings), "vercel-deploy");
+	assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
+	assert.equal(rule('echo "$(echo "$(echo "$(vercel --prod)")")"'), "vercel-deploy");
 });
 
 // Known limit, named in the header of match.mjs: the matcher does not read a
 // command handed to another host or program as a string. Pinned so a change
 // here is a decision. The forms that say `bash -c` inside the string asked
 // before dotfiles#134, through the false ask that PR removed; the same forms
-// without it (`echo "vercel --prod" | bash`) never asked.
+// without it never asked.
 test("a command handed to another host or program as a string is not checked", () => {
 	const passes = [
 		'ssh phyrexia "vercel --prod"',
@@ -555,7 +596,6 @@ test("a command handed to another host or program as a string is not checked", (
 		"ssh phyrexia \"bash -c 'vercel --prod'\"",
 		"rex -S phyrexia run 'vercel --prod'",
 		"S='vercel --prod'; rex -S phyrexia run \"$S\"",
-		"echo \"bash -c 'vercel --prod'\" | bash",
 		'echo "vercel --prod" | bash',
 		"trap \"bash -c 'git push --force'\" EXIT",
 		'trap "git push --force" EXIT',
