@@ -13,6 +13,9 @@
 # statusline.sh reads that file and shows guard:OFF! on a fail or an old file,
 # and reruns this script when the file is due. SessionStart runs it with --hook.
 #
+# It reads the user settings file only. A hook switched off in another layer
+# (a project's .claude/settings*.json, managed settings, --settings) is not seen.
+#
 # Usage: guard-selftest.sh [--hook]
 #   --hook  on a fail, print a systemMessage (Claude Code shows it to the user)
 #           and a note for the agent; print nothing when ok; always exit 0
@@ -70,6 +73,8 @@ finish() {
 
 command -v jq >/dev/null 2>&1 || finish fail "jq is not installed"
 [[ -r "$settings" ]] || finish fail "no settings file at $settings"
+[[ "$(jq -r '.disableAllHooks // false' "$settings" 2>/dev/null)" == true ]] &&
+  finish fail "disableAllHooks is set in $settings, so no hook runs"
 
 # The guard's entry among the PreToolUse hooks that run for a Bash call.
 entry='[.hooks.PreToolUse[]?
@@ -81,6 +86,9 @@ command="$(jq -r "$entry | .command // empty" "$settings" 2>/dev/null)"
 # Claude Code's limit for a command hook with no timeout of its own is 600 s.
 limit="$(jq -r "$entry | .timeout // 600" "$settings" 2>/dev/null)"
 [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
+# This test does not wait past 15 s: statusline.sh gives a run 20 s to land.
+patience=$limit
+((patience > 15)) && patience=15
 
 tmp="$(mktemp -d)" || finish fail "mktemp failed"
 
@@ -91,7 +99,7 @@ pid=$!
 # Claude Code cancels a hook at its limit and allows the call.
 (
   # Stopped early (the hook answered): not a timeout.
-  sleep "$limit" || exit 0
+  sleep "$patience" || exit 0
   : >"$tmp/timedOut"
   pkill -P "$pid" 2>/dev/null
   kill "$pid" 2>/dev/null
@@ -111,6 +119,9 @@ if [[ -s "$tmp/err" ]]; then
 fi
 
 if [[ -e "$tmp/timedOut" ]]; then
+  if ((patience < limit)); then
+    finish fail "the hook did not answer in ${patience}s (its limit is ${limit}s)"
+  fi
   finish fail "the hook did not answer in ${limit}s"
 fi
 if ((rc != 0)); then

@@ -287,16 +287,27 @@ reason to `~/.local/state/destructive-guard/claude-hook`. It runs:
 
 - at `SessionStart` (`--hook`): a fail prints a warning to the user and
   tells the agent that nothing is gated;
-- from `statusline.sh`: in the background when the result is older than two
-  minutes (30 seconds after a fail), and in the foreground when there is no
-  result from the last 15 minutes. No hook event fires on a timer, and the
-  status line runs on each assistant message.
+- from `statusline.sh`, always in the background (Claude Code cancels a
+  status line that is still running at the next update): when the result is
+  older than two minutes, or 30 seconds after a fail. No hook event fires on
+  a timer, and the status line runs on each assistant message.
 
-`statusline.sh` shows `guard:OFF!` in front of the label when the last result
-is a fail, or when there is no recent result (the self-test is missing or
-broken). It shows `guard:off` in a session with `PI_DESTRUCTIVE_GUARD=off`.
-Run `~/.claude/guard-selftest.sh` by hand for the reason. session-audit
-counts the two transcript rows next to the guard hits. Tests:
+`statusline.sh` shows, in front of the label:
+
+- `guard:OFF!` when the last result is a fail, when there is no self-test
+  to run, or when there is no result from the last 15 minutes and a started
+  self-test wrote none in 20 seconds;
+- `guard:?` when there is no result from the last 15 minutes and the first
+  self-test is still running (the run that starts it waits up to 3 seconds,
+  so a working hook shows nothing);
+- `guard:off` in a session with `PI_DESTRUCTIVE_GUARD=off`.
+
+Run `~/.claude/guard-selftest.sh` by hand for the reason. It also fails on
+`disableAllHooks` in `~/.claude/settings.json`, and it waits 15 seconds at
+most whatever the hook's limit. It reads that one file: a hook switched off
+in another settings layer (a project's `.claude/settings*.json`, managed
+settings, `--settings`) is not seen. session-audit counts the two
+transcript rows next to the guard hits. Tests:
 `scripts/.scripts/tests/claude-guard.test.mjs`.
 
 ## `opencode/`

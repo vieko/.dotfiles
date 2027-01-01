@@ -258,7 +258,7 @@ test("Claude Code guard hook errors and timeouts are counted as unchecked calls"
 		type: "attachment", timestamp,
 		attachment: { hookName: "PreToolUse:Bash", toolUseID: id, hookEvent: "PreToolUse", command: guard, ...fields },
 	});
-	const error = (id, fields = {}, timestamp) => row(id, { type: "hook_non_blocking_error", exitCode: 1, durationMs: 40, stdout: "", stderr: "Failed with non-blocking status code: SyntaxError: Unexpected token\n    at match.mjs:1", ...fields }, timestamp);
+	const error = (id, fields = {}, timestamp) => row(id, { type: "hook_non_blocking_error", exitCode: 1, durationMs: 40, stdout: "", stderr: "Failed with non-blocking status code: file:///home/u/.pi/agent/extensions/destructive-guard/match.mjs:1\nexport const checkToolCall = (;\n                               ^\n\nSyntaxError: Unexpected token ';'\n    at compileSourceTextModule (node:internal/modules/esm/utils:346:16)\n\nNode.js v24.1.0\ndestructive-guard is OFF: the hook exited 1 (/home/u/.pi/agent/extensions/destructive-guard/claude-hook.mjs)", ...fields }, timestamp);
 	const cancelled = (id, fields = {}) => row(id, { type: "hook_cancelled", durationMs: 5012, timeoutMs: 5000, timedOut: true, ...fields });
 	writeFileSync(join(proj, "s1.jsonl"), [
 		error("old", {}, "2026-09-01T16:00:00Z"), // before the window
@@ -278,9 +278,10 @@ test("Claude Code guard hook errors and timeouts are counted as unchecked calls"
 	assert.deepEqual(fails.map((f) => [f.kind, f.exitCode, f.tool, f.dir]), [
 		["error", 1, "Bash", "dev-app"], ["error", 1, "Bash", "dev-app"], ["error", 127, "Bash", "dev-app"], ["timeout", null, "Bash", "dev-app"],
 	]);
-	assert.equal(fails[0].detail, "SyntaxError: Unexpected token");
+	// node's own stderr shape for a syntax error: the code frame comes first.
+	assert.equal(fails[0].detail, "SyntaxError: Unexpected token ';'");
 	assert.match(r.stdout, /### Claude Code \(PreToolUse hook answers: 0\)\nNone in this window[^\n]*\nHook failures, each a call that went ahead unchecked: 4 \(errors 3, timeouts 1\) in 1 dirs, /);
-	assert.match(r.stdout, /- error x2: exit 1: SyntaxError: Unexpected token\n- error x1: exit 127: \/bin\/sh: line 1: node: command not found\n- timeout x1: cancelled after 5012 ms at most/);
+	assert.match(r.stdout, /- error x2: exit 1: SyntaxError: Unexpected token ';'\n- error x1: exit 127: \/bin\/sh: line 1: node: command not found\n- timeout x1: cancelled after 5012 ms at most/);
 	// No failures: the section says zero.
 	assert.match(run().stdout, /None in this window[^\n]*\nHook failures \(errors and timeouts\): 0\./);
 });
