@@ -88,5 +88,24 @@ PHYREXIA's discipline applies in full (check `anvil status` /
 push-not-poll; prune worktrees after merge; tsc in hand-rolled gates).
 CHAOS addition:
 
-- **Capacity:** untested ceiling; assume PHYREXIA's 3 concurrent heavy
-  sessions until measured otherwise.
+- **Capacity (measured 2027-01-01; Ryzen 9 5950X, 16 cores / 32 threads,
+  125 GB):** the limit is heavy jobs, not sessions. 18 Claude sessions
+  were open at about 0.3 GB and under 5% of a thread each, with 72 GB of
+  memory still available and no memory pressure. CPU is what runs out:
+  battlemox's `pnpm sim` pool has one slot per core, so the machine
+  carries about one 16-slot job at a time and the rest queue (9 waiting
+  that day, the oldest 0.7 h; load average 40 to 47). A further session
+  that starts heavy runs makes the queue longer and finishes nothing
+  sooner. Before summoning a construct that will run sims, read
+  `pnpm sim status` in `~/dev/battlemox/play/packages/engine`: when jobs
+  are waiting, wait or give the work to a session already in the queue.
+  The machine is full in bursts, not always: since boot (75 days) the
+  CPUs were 79% idle.
+- **How the CPU is shared:** each Rex terminal is a cgroup with the same
+  CPU weight, so a session cannot take another terminal's share however
+  many processes it starts. A session's subagents run in its terminal and
+  share that one cgroup; there, priority is by niceness, and `pnpm sim`
+  runs its jobs at nice 10 (battlemox#1367) so a test run beside them
+  goes first. Hyprland's login scope sits beside the whole user service
+  at the same weight, so everything under Rex together cannot take more
+  than half the CPU from the desktop.
