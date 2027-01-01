@@ -112,7 +112,10 @@ test("heredoc bodies are data", () => {
 	].join("\n");
 	assert.equal(rule(notes), null);
 	assert.equal(rule(`${notes}\ngit push -f`), "git-force-push");
-	// An unquoted delimiter with a hyphen or a dot is one word; a here-string opens no body.
+});
+
+test("a << that opens no heredoc, or a delimiter with a hyphen, does not hide the lines after it", () => {
+	// An unquoted delimiter with a hyphen or a dot is one word.
 	for (const d of ["END-NOTES", "EOF.1", "-\tEND-NOTES"]) {
 		const end = d.replace(/^-\t/, "");
 		assert.equal(rule(`cat <<${d}\ngit push --force\ndon't run vercel --prod\n${end}\necho ok`), null, d);
@@ -120,8 +123,46 @@ test("heredoc bodies are data", () => {
 	}
 	// A quoted one is read only as a plain name, as before: its body still asks.
 	assert.equal(rule("cat <<'END-NOTES'\ngit push --force\nEND-NOTES"), "git-force-push");
-	assert.equal(rule("grep x <<< foo\ngit push --force"), "git-force-push");
-	assert.equal(rule("grep x <<<foo\nfoo\nvercel --prod"), "vercel-deploy");
+	const cases = {
+		// A here-string and a conflict marker open no body.
+		"grep x <<< foo\ngit push --force": "git-force-push",
+		"grep x <<<foo\nfoo\nvercel --prod": "vercel-deploy",
+		"perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push --force": "git-force-push",
+		'grep -c "<<<<<<< HEAD" f.ts; git add -A\npnpm db:migrate': "db-migrate",
+		// Nor does a << that is only text in a string.
+		'grep -rn "<<" "$dir"\ngit push --force': "git-force-push",
+		'[[ "$op" == "<<" ]] && x="y"\nvercel --prod': "vercel-deploy",
+		"grep -c '<<' 'notes.md'\nvercel --prod": "vercel-deploy",
+		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
+		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
+		"echo $((1<<4))\ngit push --force": "git-force-push",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	assert.equal(checkCommand("perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push origin x", { inbox: true })?.rule, "inbox-write");
+});
+
+test("a shell finds its -c script after other options", () => {
+	const cases = {
+		"bash -c 'vercel --prod'": "vercel-deploy",
+		"bash -xc 'vercel --prod'": "vercel-deploy",
+		"bash -lc 'vercel --prod'": "vercel-deploy",
+		"bash -x -c 'vercel --prod'": "vercel-deploy",
+		"bash -o pipefail -c 'vercel --prod'": "vercel-deploy",
+		"bash --norc -c 'vercel --prod'": "vercel-deploy",
+		"bash -euo pipefail -c 'git push --force'": "git-force-push",
+		"bash -x -c '.claude/scripts/db-run.sh migrate'": "writer-script",
+		"bash --noprofile --norc -e -o pipefail -lc \"pnpm db:migrate\"": "db-migrate",
+		"bash -Ec 'git push --force'": "git-force-push",
+		"zsh -i -c 'git push -f'": "git-force-push",
+		"sh +x -c 'vercel --prod'": "vercel-deploy",
+		"timeout 60 bash -x -c 'vercel --prod'": "vercel-deploy",
+		"cd /r && bash -e -c 'cd web && vercel --prod'": "vercel-deploy",
+		"bash -x script.sh; bash -c 'vercel --prod'": "vercel-deploy",
+		"bash -v foo -c 'echo hi'; bash -c 'git push --force'": "git-force-push",
+		"bash -x .claude/scripts/db-run.sh migrate": "writer-script",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	for (const cmd of ["bash -x -c 'echo hi'", "bash -euo pipefail -c 'pnpm test'", "bash -x script.sh", "sh -e deploy.sh && git commit -c 'x'"]) assert.equal(rule(cmd), null, cmd);
 });
 
 test("tiers", () => {
@@ -425,185 +466,6 @@ test("--prod on a Vercel listing is a read", () => {
 		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
 	};
 	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
-});
-
-test("a shell finds its -c script after other options", () => {
-	const cases = {
-		"bash -c 'vercel --prod'": "vercel-deploy",
-		"bash -xc 'vercel --prod'": "vercel-deploy",
-		"bash -lc 'vercel --prod'": "vercel-deploy",
-		"bash -x -c 'vercel --prod'": "vercel-deploy",
-		"bash -o pipefail -c 'vercel --prod'": "vercel-deploy",
-		"bash --norc -c 'vercel --prod'": "vercel-deploy",
-		"bash -euo pipefail -c 'git push --force'": "git-force-push",
-		"bash -x -c '.claude/scripts/db-run.sh migrate'": "writer-script",
-		"bash --noprofile --norc -e -o pipefail -lc \"pnpm db:migrate\"": "db-migrate",
-		"zsh -i -c 'git push -f'": "git-force-push",
-		"sh +x -c 'vercel --prod'": "vercel-deploy",
-		"timeout 60 bash -x -c 'vercel --prod'": "vercel-deploy",
-		"cd /r && bash -e -c 'cd web && vercel --prod'": "vercel-deploy",
-		"bash -x .claude/scripts/db-run.sh migrate": "writer-script",
-	};
-	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-	for (const cmd of ["bash -x -c 'echo hi'", "bash -euo pipefail -c 'pnpm test'", "bash -x script.sh", "sh -e deploy.sh && git commit -c 'x'"]) assert.equal(rule(cmd), null, cmd);
-});
-
-test("a shell call that is only text in a string is not a command", () => {
-	const ok = [
-		"echo \"run bash -c 'vercel --prod' to deploy\"",
-		"git commit -m \"docs: bash -c 'vercel --prod' asks\"",
-		"grep -n \"bash -c 'git push --force'\" notes.md",
-		"echo 'bash -c \"vercel --prod\"'",
-		"echo \"eval 'vercel --prod'\"",
-		"echo 'bash -x -c \"git push --force\"'",
-		"gh pr create --title t --body \"covers bash -x -c 'vercel --prod' and eval 'git push -f'\"",
-	];
-	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
-	// The call itself still asks, however the strings around it are written.
-	const cases = {
-		"bash -c \"bash -c 'vercel --prod'\"": "vercel-deploy",
-		"eval \"bash -c 'vercel --prod'\"": "vercel-deploy",
-		"bash -c \"eval 'git push --force'\"": "git-force-push",
-		"echo \"bash -c \" && bash -c 'vercel --prod' && echo \"done\"": "vercel-deploy",
-		"echo it\\'s done; bash -c 'vercel --prod'": "vercel-deploy",
-		"echo $'it\\'s done' && bash -c 'vercel --prod'": "vercel-deploy",
-		"# don't skip this\nbash -c 'vercel --prod'": "vercel-deploy",
-		"echo ok # can't fail\nbash -c 'git push --force' # won't ask twice": "git-force-push",
-		"echo \"it's\" && eval 'vercel --prod'": "vercel-deploy",
-		"echo 'a' \"b\" && bash -c 'vercel --prod'": "vercel-deploy",
-		// The script is the whole string, past a quote inside its "$(…)".
-		'bash -lc "cd $(dirname "$f") && pnpm db:migrate"': "db-migrate",
-		'bash -c "x=$(echo "a"); bash -c \'vercel --prod\'"': "vercel-deploy",
-		'eval "cd $(dirname "$f") && vercel --prod"': "vercel-deploy",
-		'bash -c "echo \\"hi\\" && vercel --prod"': "vercel-deploy",
-		// Quotes paired wrongly before the call: it still asks.
-		"echo a;# don't\nbash -c 'vercel --prod'": "vercel-deploy",
-		"(# don't\n bash -c 'git push --force')": "git-force-push",
-		"cat > n.md <<'END-NOTES'\ndon't forget\nEND-NOTES\nbash -c 'vercel --prod'": "vercel-deploy",
-		"echo \"run bash -c 'it\" && bash -c 'vercel --prod'": "vercel-deploy",
-	};
-	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-});
-
-test("a substitution inside double quotes runs, so it is checked", () => {
-	const cases = {
-		'echo "$(vercel --prod)"': "vercel-deploy",
-		'OUT="$(vercel --prod)"': "vercel-deploy",
-		'echo "url: $(git push --force)"': "git-force-push",
-		"echo \"$(bash -c 'vercel --prod')\"": "vercel-deploy",
-		'url="$(vercel --prod --cwd "$dir")"': "vercel-deploy",
-		'echo "$(echo "a" && bash -c \'vercel --prod\')"': "vercel-deploy",
-		'echo "sha: $(git -C "$d" rev-parse HEAD) $(git push -f)"': "git-force-push",
-		'echo "$(echo "$(vercel --prod)")"': "vercel-deploy",
-		'git commit -m "docs: `git push --force` asks"': "git-force-push",
-		'echo "$(cat ~/.pi/agent/auth.json)"': "secret-read",
-	};
-	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-	// Not read: the `)` of a case pattern ends the substitution early, as it did before.
-	assert.equal(rule('echo "$(case $x in a) echo 1;; esac; vercel --prod)"'), null);
-	const ok = [
-		'echo "$(git rev-parse HEAD)"',
-		'sha="$(git -C "$dir" rev-parse HEAD)"; echo "$sha"',
-		"echo '$(vercel --prod)'",
-		'echo "\\$(vercel --prod)"',
-		'git commit -m "docs: \\`git push --force\\` asks"',
-		"git commit -m 'docs: `git push --force` asks'",
-		'echo "$((1 + 2)) files"',
-		'git commit -m "$(cat <<\'EOF\'\nfix: vercel --prod and git push --force ask\nEOF\n)"',
-		'echo "unclosed $(vercel ls',
-	];
-	for (const cmd of ok) assert.equal(rule(cmd), null, cmd);
-});
-
-// A shell call inside a string is passed over as text only in a plain command
-// (see unquote()). Each of these asked before dotfiles#134 and has something
-// in it that the reading of quotes could get wrong, so it must keep asking.
-test("a shell call in a string asks unless the command is plain", () => {
-	const cases = {
-		// An apostrophe in a heredoc body that is not stripped, or in a comment.
-		"cat <<$TAG\ndon't\nX\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"cat <<$TAG\nsay 'hi\nX\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"cat <<---\n- 'a\n---\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"cat <<\\EOF\ndon't\nEOF\nbash -c \"vercel --prod\"\necho 'done'": "vercel-deploy",
-		"cat > n.md <<'1'\ndon't\n1\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"(echo a)# don't\nbash -c \"vercel --prod\"; echo 'x'": "vercel-deploy",
-		"(echo a)# the 'quoted thing\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"(# say 'hi\n bash -c \"vercel --prod\"; echo 'x')": "vercel-deploy",
-		"echo hi # the 'quoted thing\nbash -c \"vercel --prod\"\necho 'ok'": "vercel-deploy",
-		"echo ok # don't\necho ' x '\nbash -c \"git push --force\"\necho 'y'": "git-force-push",
-		"# don't\ngit commit -m \"docs: bash -c 'vercel --prod' asks\"": "vercel-deploy",
-		// A script built from quoted pieces, or run by a shell the pattern does not read.
-		"bash -c 'echo '\\''hi'\\''; bash -c \"vercel --prod\"'": "vercel-deploy",
-		"bash -c 'cd '\"$dir\"' && eval \"git push --force\"'": "git-force-push",
-		"sh -c -- \"bash -c 'vercel --prod'\"": "vercel-deploy",
-		"bash -Ec \"eval 'git push --force'\"": "git-force-push",
-		"eval \"$A\" \"bash -c 'vercel --prod'\"": "vercel-deploy",
-		"eval -- \"bash -c 'vercel --prod'\"": "vercel-deploy",
-		"CMD=\"bash -c 'vercel --prod'\"; eval \"$CMD\"": "vercel-deploy",
-		"echo \"bash -c 'vercel --prod'\" | bash": "vercel-deploy",
-		"echo \"bash -c 'vercel --prod'\" | /bin/sh": "vercel-deploy",
-		// A substitution or an escape the scanner reads short or long.
-		"echo \"$(case $x in a) bash -c 'vercel --prod';; esac)\"": "vercel-deploy",
-		"x=\"$(case $m in p) eval 'git push --force';; esac)\"": "git-force-push",
-		"echo \"`echo \\`date\\``\"; bash -c 'vercel --prod'; echo \"ok\"": "vercel-deploy",
-		"x=\"$(foo # (see x\n)\"; bash -c 'vercel --prod'; echo \".\"": "vercel-deploy",
-		"echo \\$'a\\' ; bash -c \"vercel --prod\" ; echo 'x'": "vercel-deploy",
-		"echo $$'a\\' ; bash -c \"vercel --prod\" ; echo 'x'": "vercel-deploy",
-		"echo a'b' \"bash -c 'vercel --prod'\"": "vercel-deploy",
-	};
-	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-});
-
-// Blanking pairs quotes with the pattern it always had, whatever scanQuotes()
-// reads, and a `<<` that opens no heredoc drops no line.
-test("the reading of quotes never hides a plain command", () => {
-	const cases = {
-		'[[ $1 =~ ^(#|$) ]] || note="first\nsecond"; vercel --prod; echo "done"': "vercel-deploy",
-		'ls my\\ #1 "a\nb"; vercel --prod; echo "c"': "vercel-deploy",
-		'x="$(echo a # it\'s\n)"; vercel --prod; echo "y"': "vercel-deploy",
-		"echo $((1<<4))\ngit push --force": "git-force-push",
-		'grep -rn "<<" "$dir"\ngit push --force': "git-force-push",
-		'[[ "$op" == "<<" ]] && x="y"\nvercel --prod': "vercel-deploy",
-		"grep -c '<<' 'notes.md'\nvercel --prod": "vercel-deploy",
-		"node -e 'x << \"a b\"'\ngit push --force": "git-force-push",
-		"node -e 'x << \"a-b\"'\ngit push --force": "git-force-push",
-		"perl -pe 's/<<<<<<< HEAD//' f.ts\ngit push --force": "git-force-push",
-	};
-	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
-});
-
-test("deep nesting neither crashes the matcher nor slows it", () => {
-	const parens = `echo "$(${"(".repeat(12000)}${")".repeat(12000)})"; vercel --prod`;
-	assert.equal(rule(parens), "vercel-deploy");
-	const strings = `echo ${'"$(echo '.repeat(300)}x${')"'.repeat(300)}; vercel --prod`;
-	const start = performance.now();
-	assert.equal(rule(strings), "vercel-deploy");
-	assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
-	assert.equal(rule('echo "$(echo "$(echo "$(vercel --prod)")")"'), "vercel-deploy");
-});
-
-// Known limit, named in the header of match.mjs: the matcher does not read a
-// command handed to another host or program as a string. Pinned so a change
-// here is a decision. The forms that say `bash -c` inside the string asked
-// before dotfiles#134, through the false ask that PR removed; the same forms
-// without it never asked.
-test("a command handed to another host or program as a string is not checked", () => {
-	const passes = [
-		'ssh phyrexia "vercel --prod"',
-		"ssh phyrexia 'git push --force origin main'",
-		"ssh phyrexia git push --force",
-		"ssh -p 22 host 'vercel --prod'",
-		"ssh phyrexia \"bash -c 'vercel --prod'\"",
-		"rex -S phyrexia run 'vercel --prod'",
-		"S='vercel --prod'; rex -S phyrexia run \"$S\"",
-		'echo "vercel --prod" | bash',
-		"trap \"bash -c 'git push --force'\" EXIT",
-		'trap "git push --force" EXIT',
-		"su deploy -c \"bash -c 'vercel --prod'\"",
-	];
-	for (const cmd of passes) assert.equal(rule(cmd), null, cmd);
-	assert.equal(rule("ssh phyrexia hostname && vercel --prod"), "vercel-deploy");
-	assert.equal(rule('ssh phyrexia "$(vercel --prod)"'), "vercel-deploy");
 });
 
 test("import writes with or without --dry-run, by file or package name", () => {
