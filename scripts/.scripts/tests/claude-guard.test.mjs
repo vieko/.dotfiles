@@ -92,6 +92,14 @@ test("a hook that cannot start fails with the error that stopped it", () => {
 	const home = newHome({ guard: broken });
 	assert.equal(check(home).status, 1);
 	assert.match(state(home), /^fail \d+ the hook command exited 1: SyntaxError: /);
+
+	// An uncaught throw: node's code frame has "Error" in it too, and is not the error.
+	const thrower = join(root, `guard-${count++}`);
+	cpSync(guardDir, thrower, { recursive: true });
+	writeFileSync(join(thrower, "match.mjs"), 'export const checkToolCall = () => null;\nthrow new Error("boom");\n');
+	const threw = newHome({ guard: thrower });
+	assert.equal(check(threw).status, 1);
+	assert.match(state(threw), /^fail \d+ the hook command exited 1: Error: boom\n$/);
 });
 
 test("a hook that allows the gated call fails, as the old `|| true` command did for any error", () => {
@@ -120,11 +128,19 @@ test("a hook past its time limit fails at the limit", () => {
 	assert.match(state(home), /^fail \d+ the hook did not answer in 1s\n$/);
 });
 
-test("a hook with a long limit is given 15 s, since the status line waits 20 for a result", () => {
-	// Read from the script, not run: the run would take the 15 s.
+test("a hook with a long limit is not waited for past the self-test's own patience", () => {
+	// 15 s by default, under the 20 s the status line gives a run; 1 s here.
+	for (const timeout of [600, 0]) {
+		const home = newHome({ groups: [group("sleep 20 # destructive-guard/claude-hook.mjs", timeout)] });
+		const started = Date.now();
+		assert.equal(check(home, [], { GUARD_SELFTEST_PATIENCE: "1" }).status, 1);
+		assert.ok(Date.now() - started < 10_000, "the self-test waited past its patience");
+		assert.match(state(home), /^fail \d+ the hook did not answer in 1s \(its limit is 600s\)\n$/);
+	}
 	const src = readFileSync(selftest, "utf8");
-	assert.match(src, /\(\(patience > 15\)\) && patience=15/);
-	assert.match(readFileSync(statusline, "utf8"), /^grace=20 /m);
+	const patience = Number(/GUARD_SELFTEST_PATIENCE:-(\d+)/.exec(src)[1]);
+	const grace = Number(/^grace=(\d+)/m.exec(readFileSync(statusline, "utf8"))[1]);
+	assert.ok(patience < grace, "the status line calls a run lost before the self-test gives up");
 });
 
 test("--hook prints a warning for the user and the agent on a fail, nothing when ok, and exits 0", () => {
@@ -184,11 +200,14 @@ test("statusline: a failed result shows guard:OFF! in front", () => {
 	assert.equal(starts(home), 0);
 });
 
-test("statusline: with no result, a working hook shows no warning and a broken one shows guard:OFF!", () => {
+test("statusline: with no result, a working hook shows no warning and a broken one shows guard:OFF!", async () => {
 	const works = newHome();
 	symlinkSync(selftest, join(works, ".claude/guard-selftest.sh"));
-	assert.equal(line(works), label);
+	// No warning when the self-test lands inside the wait; on a slow host "?" first.
+	assert.match(line(works), /^(guard:\? )?SUMMONING DEMONS ▲ ~\/dev\/app$/);
+	for (let i = 0; i < 300 && !state(works); i++) await pause(50);
 	assert.match(state(works), /^ok /);
+	assert.equal(line(works), label);
 
 	const fails = newHome({ groups: [] });
 	symlinkSync(selftest, join(fails, ".claude/guard-selftest.sh"));
@@ -223,6 +242,45 @@ test("statusline: a hanging self-test does not hold the status line, and ends as
 	assert.equal(line(home), `guard:OFF! ${label}`);
 	await pause();
 	assert.equal(starts(home), 2);
+});
+
+test("statusline: once a run is lost it stays guard:OFF!, whichever path started the next one", async () => {
+	// A fail that is due, and a run started after it that wrote nothing.
+	const home = newHome();
+	stub(home, "sleep 30");
+	writeState(home, "fail", 895);
+	writeMarker(home, 30);
+	assert.equal(line(home), `guard:OFF! ${label}`);
+	assert.equal(await settle(home, 1), 1);
+	assert.match(marker(home), /^\d+ 1\n$/);
+	// The result goes old while that second run still has time left.
+	writeState(home, "fail", 901);
+	writeMarker(home, 6, 1);
+	assert.equal(line(home), `guard:OFF! ${label}`);
+});
+
+test("statusline: a time from the future is not a result", async () => {
+	// The clock went back: the result and the marker both say nothing.
+	const home = newHome();
+	stub(home, "sleep 30");
+	writeState(home, "ok", -3600);
+	writeMarker(home, -3600);
+	assert.equal(line(home), `guard:? ${label}`);
+	assert.equal(await settle(home, 1), 1);
+});
+
+test("statusline: a state folder that cannot be written shows guard:OFF! without waiting", { skip: process.getuid?.() === 0 && "root can write anywhere" }, async () => {
+	const home = newHome();
+	stub(home);
+	const dir = join(home, ".local/state/destructive-guard");
+	mkdirSync(dir, { recursive: true });
+	chmodSync(dir, 0o555);
+	const began = Date.now();
+	assert.equal(line(home), `guard:OFF! ${label}`);
+	assert.ok(Date.now() - began < 1500, "the status line waited for a result that cannot be written");
+	await pause();
+	assert.equal(starts(home), 0);
+	chmodSync(dir, 0o755);
 });
 
 test("statusline: a result that is due is tested again in the background, once", async () => {

@@ -682,7 +682,8 @@ const claudeHookFailures = [];
 				if (!kind || seenFailures.has(key)) continue;
 				seenFailures.add(key);
 				if (!(ts >= since && ts <= until)) continue;
-				// node prints a code frame or a loader path first; the line that names the error says more.
+				// node prints a code frame or a loader path first; the line that names the error
+				// ("Error: x", "SyntaxError: x", "Error [ERR_X]: x") says more.
 				const errLines = String(a.stderr ?? "").replace(/^Failed with non-blocking status code: /, "").split("\n").map((l) => l.trim()).filter(Boolean);
 				claudeHookFailures.push({
 					when: mt(ts),
@@ -691,7 +692,7 @@ const claudeHookFailures = [];
 					tool: String(a.hookName ?? "").replace(/^PreToolUse:/, "") || "?",
 					exitCode: a.exitCode ?? null,
 					ms: a.durationMs ?? null,
-					detail: (errLines.find((l) => /Error/.test(l)) ?? errLines[0] ?? "").slice(0, 160),
+					detail: (errLines.find((l) => /^[A-Za-z]*Error( \[[A-Z0-9_]+\])?:/.test(l)) ?? errLines[0] ?? "").slice(0, 160),
 					subagent: p.includes("/subagents/"),
 				});
 			}

@@ -295,18 +295,25 @@ reason to `~/.local/state/destructive-guard/claude-hook`. It runs:
 `statusline.sh` shows, in front of the label:
 
 - `guard:OFF!` when the last result is a fail, when there is no self-test
-  to run, or when there is no result from the last 15 minutes and a started
-  self-test wrote none in 20 seconds;
+  to run, when the state folder cannot be written, or when there is no
+  result from the last 15 minutes and a started self-test wrote none in 20
+  seconds. Once a run is lost it stays `OFF!` until a result lands;
 - `guard:?` when there is no result from the last 15 minutes and the first
-  self-test is still running (the run that starts it waits up to 3 seconds,
-  so a working hook shows nothing);
+  self-test is still running. The run that starts it waits 2 to 3 seconds,
+  so a working hook shows nothing; a host with slow program starts
+  (PHYREXIA) can show `?` on the first line of a session;
 - `guard:off` in a session with `PI_DESTRUCTIVE_GUARD=off`.
 
-Run `~/.claude/guard-selftest.sh` by hand for the reason. It also fails on
-`disableAllHooks` in `~/.claude/settings.json`, and it waits 15 seconds at
-most whatever the hook's limit. It reads that one file: a hook switched off
-in another settings layer (a project's `.claude/settings*.json`, managed
-settings, `--settings`) is not seen. session-audit counts the two
+A result with a time in the future (the clock went back) counts as no
+result. Run `~/.claude/guard-selftest.sh` by hand for the reason. It waits
+15 seconds at most whatever the hook's limit.
+
+Not covered: the self-test reads `~/.claude/settings.json` only, so a hook
+switched off in another settings layer (a project's
+`.claude/settings*.json`, managed settings, `--settings`) is not seen. And
+`disableAllHooks` turns off the `SessionStart` hook and the status line
+with the rest, so the only sign is that the `SUMMONING DEMONS` label is
+gone; a run by hand names it. session-audit counts the two
 transcript rows next to the guard hits. Tests:
 `scripts/.scripts/tests/claude-guard.test.mjs`.
 

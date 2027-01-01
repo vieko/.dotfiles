@@ -15,6 +15,10 @@
 #
 # It reads the user settings file only. A hook switched off in another layer
 # (a project's .claude/settings*.json, managed settings, --settings) is not seen.
+# disableAllHooks there fails the test, but only a run by hand says so: it
+# also turns off SessionStart hooks and the status line.
+#
+# GUARD_SELFTEST_PATIENCE: the most seconds to wait for the hook (15).
 #
 # Usage: guard-selftest.sh [--hook]
 #   --hook  on a fail, print a systemMessage (Claude Code shows it to the user)
@@ -73,22 +77,30 @@ finish() {
 
 command -v jq >/dev/null 2>&1 || finish fail "jq is not installed"
 [[ -r "$settings" ]] || finish fail "no settings file at $settings"
-[[ "$(jq -r '.disableAllHooks // false' "$settings" 2>/dev/null)" == true ]] &&
-  finish fail "disableAllHooks is set in $settings, so no hook runs"
 
-# The guard's entry among the PreToolUse hooks that run for a Bash call.
-entry='[.hooks.PreToolUse[]?
-  | select((.matcher // "") as $m | $m == "" or $m == "*" or ($m | test("(^|[^A-Za-z])Bash([^A-Za-z]|$)")))
-  | .hooks[]?
-  | select(.type == "command" and ((.command // "") | contains("destructive-guard/claude-hook.mjs")))][0]'
-command="$(jq -r "$entry | .command // empty" "$settings" 2>/dev/null)"
-[[ -n "$command" ]] || finish fail "no destructive-guard PreToolUse hook for Bash in $settings (run setup-claude.sh)"
+# One jq start for all three: disableAllHooks, then the timeout and the command
+# of the guard's entry among the PreToolUse hooks that run for a Bash call.
 # Claude Code's limit for a command hook with no timeout of its own is 600 s.
-limit="$(jq -r "$entry | .timeout // 600" "$settings" 2>/dev/null)"
+# shellcheck disable=SC2016
+read='([.hooks.PreToolUse[]?
+    | select((.matcher // "") as $m | $m == "" or $m == "*" or ($m | test("(^|[^A-Za-z])Bash([^A-Za-z]|$)")))
+    | .hooks[]?
+    | select(.type == "command" and ((.command // "") | contains("destructive-guard/claude-hook.mjs")))][0]) as $e
+  | (.disableAllHooks // false), ($e.timeout // 600), ($e.command // "")'
+disabled="" limit="" command=""
+{
+  IFS= read -r disabled
+  IFS= read -r limit
+  IFS= read -r -d '' command
+} < <(jq -r "$read" "$settings" 2>/dev/null)
+command="${command%$'\n'}"
+[[ "$disabled" == true ]] && finish fail "disableAllHooks is set in $settings, so no hook runs"
+[[ -n "$command" ]] || finish fail "no destructive-guard PreToolUse hook for Bash in $settings (run setup-claude.sh)"
 [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
 # This test does not wait past 15 s: statusline.sh gives a run 20 s to land.
-patience=$limit
-((patience > 15)) && patience=15
+patience="${GUARD_SELFTEST_PATIENCE:-15}"
+[[ "$patience" =~ ^[0-9]+$ ]] || patience=15
+((patience > limit)) && patience=$limit
 
 tmp="$(mktemp -d)" || finish fail "mktemp failed"
 
@@ -112,10 +124,11 @@ kill "$dog" 2>/dev/null
 wait "$dog" 2>/dev/null
 ms=$(($(clock) - start))
 
-# node prints a code frame first; the line that names the error says more.
+# node prints a code frame first; the line that names the error ("Error: x",
+# "SyntaxError: x", "Error [ERR_X]: x") says more.
 why=""
 if [[ -s "$tmp/err" ]]; then
-  why="$(grep -m1 'Error' "$tmp/err" || tail -n 1 "$tmp/err")"
+  why="$(grep -m1 -E '^[A-Za-z]*Error( \[[A-Z0-9_]+\])?:' "$tmp/err" || tail -n 1 "$tmp/err")"
 fi
 
 if [[ -e "$tmp/timedOut" ]]; then
