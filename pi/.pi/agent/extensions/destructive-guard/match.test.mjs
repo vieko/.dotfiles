@@ -142,11 +142,13 @@ test("tool calls from every harness", () => {
 test("database writer scripts ask in every form", () => {
 	const asks = [
 		".claude/scripts/matchups-push-run.sh /tmp/t.json",
+		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run",
 		"bash .claude/scripts/db-run.sh migrate",
 		"bash -x /home/v/dev/battlemox/.claude/scripts/db-run.sh migrate",
 		"/home/v/dev/battlemox/.claude/scripts/db-run-dev.sh import",
 		"cd .claude/scripts && ./db-run.sh pull",
 		"gh pr merge 1 --squash && ~/dev/battlemox/.claude/scripts/matchups-push-run.sh t.json",
+		"timeout 60 sh .claude/scripts/db-run.sh migrate --dry-run",
 		"source .claude/scripts/db-run.sh",
 		"bash -c '.claude/scripts/db-run.sh migrate'",
 	];
@@ -415,56 +417,6 @@ test("--prod on a Vercel listing is a read", () => {
 	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
 });
 
-// 2026-12 on chaos: 6 of 47 Claude Code asks were a wrapper in a form that only reads.
-test("a database wrapper passes in a form that only reads", () => {
-	const reads = [
-		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run",
-		"timeout 60 sh .claude/scripts/db-run.sh migrate --dry-run",
-		"/home/v/dev/battlemox/.claude/scripts/db-run.sh migrate --dry-run 2>&1 | tail -20",
-		"bash .claude/scripts/db-run.sh migrate --dry-run",
-		"~/dev/battlemox/.claude/scripts/db-run.sh dismiss --from /tmp/ids.txt 2>&1 | tail -45",
-		".claude/scripts/db-run.sh undo feedback:12",
-		".claude/scripts/db-run-dev.sh backfill-deployment --dry-run",
-		".claude/scripts/matchups-push-run.sh $S/push-668.json --dry-run",
-		".claude/scripts/matchups-push-run.sh /tmp/to-do.json --dry-run",
-		"for f in a b; do .claude/scripts/matchups-push-run.sh /tmp/$f.json --dry-run; done",
-		"gh pr view 1 --json state; git log -1 --oneline; bash .claude/scripts/db-run.sh migrate --dry-run",
-	];
-	for (const c of reads) assert.equal(rule(c), null, c);
-	const asks = [
-		".claude/scripts/db-run.sh migrate",
-		".claude/scripts/db-run.sh dismiss --from /tmp/ids.txt --write",
-		// --write the matcher cannot see in the segment: cut off, quoted, or in a variable.
-		".claude/scripts/db-run.sh dismiss --from /tmp/to-do.txt --write",
-		".claude/scripts/db-run.sh dismiss `cat /tmp/ids.txt` --write",
-		".claude/scripts/db-run.sh dismiss --from <(grep flag ids) --write",
-		'.claude/scripts/db-run.sh undo feedback:12 "--write"',
-		".claude/scripts/db-run.sh dismiss feedback:1 $FLAGS",
-		"echo feedback:1 --write | xargs .claude/scripts/db-run.sh dismiss",
-		// --dry-run only in a comment.
-		".claude/scripts/db-run.sh migrate # --dry-run was clean, applying",
-		".claude/scripts/matchups-push-run.sh /tmp/t.json # not --dry-run",
-		// Tracing turned on from outside, or a runner the matcher does not know.
-		"SHELLOPTS=xtrace .claude/scripts/db-run.sh migrate --dry-run",
-		"env BASH_ENV=/tmp/x .claude/scripts/db-run.sh migrate --dry-run",
-		"timeout -k 5 120 .claude/scripts/db-run.sh migrate",
-		"timeout -k 5 120 .claude/scripts/db-run.sh migrate --dry-run",
-		// import reads no --dry-run: it writes.
-		".claude/scripts/db-run.sh import --dry-run",
-		".claude/scripts/db-run.sh pull",
-		".claude/scripts/db-run.sh",
-		".claude/scripts/db-run.sh --dry-run",
-		".claude/scripts/db-run.sh migrate --dry-run=false",
-		".claude/scripts/db-run.sh migrate --dry-run && .claude/scripts/db-run.sh migrate",
-		// bash -x would trace the database URL; source runs it in this shell.
-		"bash -x .claude/scripts/db-run.sh migrate --dry-run",
-		"source .claude/scripts/db-run.sh migrate --dry-run",
-		"env FOO=1 xargs .claude/scripts/db-run.sh migrate",
-		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run; .claude/scripts/matchups-push-run.sh /tmp/t.json",
-	];
-	for (const c of asks) assert.equal(rule(c), "writer-script", c);
-});
-
 test("import writes with or without --dry-run, by file or package name", () => {
 	const asks = ["npx tsx scripts/records-db.ts import --dry-run", "pnpm --filter web records:import --dry-run", "npx tsx scripts/records-db.ts import"];
 	for (const c of asks) assert.equal(rule(c), "writer-script", c);
@@ -486,6 +438,14 @@ test("a shell keyword inside a word, or an option on timeout, does not hide the 
 		"timeout -k 5 60 git push --force": "git-force-push",
 		"timeout --foreground -s KILL 60 pnpm db:migrate": "db-migrate",
 		"timeout 60 pnpm db:migrate": "db-migrate",
+		"timeout -k 5 120 .claude/scripts/db-run.sh migrate --dry-run": "writer-script",
+		// A keyword after the ]] , } or )) that closes a test needs no separator.
+		"if [[ -n $x ]] then git push --force; fi": "git-force-push",
+		"if { true; } then .claude/scripts/db-run.sh migrate; fi": "writer-script",
+		"if (( 1 )) then vercel --prod; fi": "vercel-deploy",
+		"while [[ -n $x ]] do git push -f; done": "git-force-push",
+		// A variable that ends in } is not that }.
+		"git push origin ${b} do --force": "git-force-push",
 	};
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
 	for (const cmd of ["timeout 5 git status", "for f in a b; do echo $f; done", "echo do it && git push"]) assert.equal(rule(cmd), null, cmd);

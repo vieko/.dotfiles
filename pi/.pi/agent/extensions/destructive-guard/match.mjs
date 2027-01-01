@@ -50,11 +50,10 @@ const RUNNABLE = new Set(["drizzle-kit", "prisma", "changeset", "vercel", "vc"])
 /**
  * Wrapper scripts that write to a database (BattleMox's .claude/scripts/):
  * matched by file name wherever the script is run from and however it is
- * started (`bash <path>`, an absolute path, after `cd`, in a chain). This is
- * the only gate: Claude Code's settings had an ask rule for the plain relative
- * form until 2026-12-31. That rule also held when the hook did not answer (it
- * fails open); nothing does now, for these scripts as for every other rule
- * here. A form that only reads passes (wrapperReads).
+ * started (`bash <path>`, an absolute path, after `cd`, in a chain). The
+ * settings.json ask rule only sees the plain relative form. They ask in every
+ * form, also with --dry-run: the matcher does not judge from the words whether
+ * a wrapper call only reads (tried and dropped in dotfiles#132).
  */
 const WRITER_SCRIPTS = new Set(["db-run.sh", "db-run-dev.sh", "matchups-push-run.sh"]);
 
@@ -204,9 +203,11 @@ function unquote(cmd) {
 function segments(cmd) {
 	return cmd
 		// Braces only where they group commands, not in {owner}/{repo} or a variable.
-		// then, do and else only where a command can start: `; do`, not /tmp/to-do.txt
-		// or a branch named do-x, which cut the command and hid what came after.
-		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()])\s*)(?:then|do|else)(?=\s|$)/)
+		// then, do and else only where a command can start: after a separator, or
+		// after the ]] or } that closes a test (`if [[ … ]] then`). Not inside
+		// /tmp/to-do.txt or a branch named do-x, where the split cut the command
+		// and hid what came after.
+		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()]|(?<=\s)\]\]|(?<=^|[\s;])\})\s*)(?:then|do|else)(?=\s|$)/)
 		.map((s) => s.trim())
 		.filter(Boolean);
 }
@@ -271,44 +272,6 @@ function writerScript(w) {
 	if (WRITER_SCRIPTS.has(w[0])) return w[0];
 	if (SHELLS.has(w[0]) || w[0] === "source" || w[0] === ".") return w.slice(1).map(base).find((x) => WRITER_SCRIPTS.has(x)) ?? null;
 	return null;
-}
-
-const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,.\/~-]+$/;
-const REDIRECT = /^\d*>{1,2}(&\d|[\w.\/~-]*)$/; // 2>&1, >/dev/null, 2>
-
-/**
- * A wrapper run in a form that only reads: `db-run.sh migrate --dry-run`,
- * `db-run.sh dismiss <ids>` without --write, `matchups-push-run.sh <file>
- * --dry-run`. The wrappers hand their arguments to the scripts below, so the
- * same flags decide. Anything this cannot read as exactly that asks:
- *
- *   - not run plainly: `source`, a shell with an option (`bash -x` traces the
- *     database URL), an env assignment in front (`SHELLOPTS=xtrace`), or a
- *     wrapper other than `timeout <n>`;
- *   - a command in no set (`pull`), or no command;
- *   - --dry-run only in a trailing comment (`migrate # --dry-run was clean`);
- *   - dismiss or undo, which are safe only while --write is absent, with a
- *     word that is not plain text (a variable or a quote may hold --write), or
- *     with --write anywhere in the whole command (the segment may have been
- *     cut before it).
- * @param {string[]} w      the segment's words, wrappers removed
- * @param {string} script   the wrapper's file name
- * @param {string} raw      the segment as written
- * @param {string} [text]   the whole command, before quotes are blanked
- */
-function wrapperReads(w, script, raw, text) {
-	const r = raw.split(/\s+/).filter(Boolean);
-	const lead = r.length - w.length;
-	if (lead !== 0 && !(lead === 2 && /^g?timeout$/.test(r[0]) && /^\d/.test(r[1]))) return false;
-	const i = w.findIndex((x) => x.replace(/^.*\//, "") === script);
-	if (i > 1 || (i === 1 && !SHELLS.has(w[0]))) return false;
-	let args = w.slice(i + 1);
-	const comment = args.findIndex((x) => x.startsWith("#"));
-	if (comment >= 0) args = args.slice(0, comment);
-	if (script === "matchups-push-run.sh") return args.includes("--dry-run");
-	const command = args.find((x) => !x.startsWith("-"));
-	if (DB_SCRIPT_ON.has(command) && (text === undefined || text.includes("--write") || !args.every((x) => PLAIN_WORD.test(x) || REDIRECT.test(x)))) return false;
-	return !dbCommandWrites(command, args, true);
 }
 
 /** A database script run by its file or package.json name, in a form that writes. */
@@ -428,7 +391,7 @@ function checkWords(w, raw, opts = {}) {
 	if (prog === "approvals" && w.slice(1).some((x) => x === "approve" || x === "deny")) return SELF;
 
 	const script = writerScript(w);
-	if (script && !wrapperReads(w, script, raw, opts.text)) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
+	if (script) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
 
 	if (prog === "git") {
 		const { sub, args } = gitArgs(w);
@@ -574,7 +537,7 @@ export function checkCommand(command, opts = {}, depth = 0) {
 	for (const seg of segments(blanked)) {
 		const w = words(seg);
 		if (SHELLS.has(w[0]) && !writerScript(w)) continue; // its -c script is checked via `inner`
-		const hit = checkWords(w, seg, { ...opts, text: stripped });
+		const hit = checkWords(w, seg, opts);
 		if (hit && (!best || hit.tier === "never")) best = hit;
 		if (best?.tier === "never") return best;
 	}

@@ -81,6 +81,9 @@
       "Skill(linear-cli)"
     ],
     "ask": [
+      "Bash(.claude/scripts/db-run.sh*)",
+      "Bash(.claude/scripts/db-run-dev.sh*)",
+      "Bash(.claude/scripts/matchups-push-run.sh*)",
       "Bash(vercel env pull:*)",
       "Bash(vercel pull:*)"
     ],
