@@ -6,5 +6,11 @@
         "path": "/Users/vieko/.cache/add-plugin/https%3A%2F%2Fgithub.com%2Fvercel-labs%2Fvercel-plugin"
       }
     }
+  },
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "State-changing vercel commands (deploys, --prod) without an explicit in-turn instruction"
+    ]
   }
 }
