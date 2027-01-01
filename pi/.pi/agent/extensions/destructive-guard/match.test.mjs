@@ -380,7 +380,6 @@ test("the owner's list: multi-line commands, placeholders, option order and runn
 		"npx prettier --check scripts/matchups-push.ts",
 		"node --check scripts/matchups-push.ts",
 		"gh repo edit --help",
-		"pnpm records:import --help",
 		"vercel flags rules 2>&1",
 		'rg "do" vercel',
 		"vercel constructor x",
@@ -416,4 +415,50 @@ test("--prod on a Vercel listing is a read", () => {
 		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
 	};
 	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
+});
+
+test("import writes with or without --dry-run, by file or package name", () => {
+	const asks = ["npx tsx scripts/records-db.ts import --dry-run", "pnpm --filter web records:import --dry-run", "npx tsx scripts/records-db.ts import"];
+	for (const c of asks) assert.equal(rule(c), "writer-script", c);
+	for (const c of ["pnpm matchups:push x.json --dry-run", "npx tsx scripts/matchups-push.ts x.json --dry-run"]) assert.equal(rule(c), null, c);
+	assert.equal(rule("npx tsx scripts/matchups-push.ts x.json"), "writer-script");
+	// records-db.ts reads no --help or --check: the command still runs.
+	for (const c of ["npx tsx scripts/records-db.ts import --help", "pnpm records:import --help", "npx tsx scripts/records-db.ts migrate --check"]) assert.equal(rule(c), "writer-script", c);
+	for (const c of ["node --check scripts/records-db.ts", "npx tsx scripts/records-db.ts --help"]) assert.equal(rule(c), null, c);
+});
+
+test("a shell keyword inside a word, or an option on timeout, does not hide the rest", () => {
+	const cases = {
+		"git push origin to-do --force": "git-force-push",
+		"git push origin do-thing --force": "git-force-push",
+		"vercel deploy --name else-where --prod": "vercel-deploy",
+		"for b in a b; do git push origin $b --force; done": "git-force-push",
+		"if true; then vercel --prod; else echo no; fi": "vercel-deploy",
+		"while read b\ndo\n  git push -f origin $b\ndone": "git-force-push",
+		"timeout -k 5 60 git push --force": "git-force-push",
+		"timeout --foreground -s KILL 60 pnpm db:migrate": "db-migrate",
+		"timeout 60 pnpm db:migrate": "db-migrate",
+		"timeout -k 5 120 .claude/scripts/db-run.sh migrate --dry-run": "writer-script",
+		// A keyword after the ]] , } or )) that closes a test needs no separator.
+		"if [[ -n $x ]] then git push --force; fi": "git-force-push",
+		"if { true; } then .claude/scripts/db-run.sh migrate; fi": "writer-script",
+		"if (( 1 )) then vercel --prod; fi": "vercel-deploy",
+		"while [[ -n $x ]] do git push -f; done": "git-force-push",
+		"for b do git push --force origin $b; done": "git-force-push",
+		"select b do git push --force origin $b; done": "git-force-push",
+		"if if true; then true; fi then git push --force; fi": "git-force-push",
+		"if a; then if b; then c; fi else vercel --prod; fi": "vercel-deploy",
+		"while case x in x) true;; esac do git push -f; done": "git-force-push",
+		"if a; then { b; } else git push -f; fi": "git-force-push",
+		"timeout --signal KILL 60 git push --force": "git-force-push",
+		"timeout --kill-after 5 60 pnpm db:migrate": "db-migrate",
+		"timeout --signal=KILL 60 pnpm db:migrate": "db-migrate",
+		"timeout .5 pnpm db:migrate": "db-migrate",
+		'timeout "$T" git push --force': "git-force-push",
+		"timeout $T git push --force": "git-force-push",
+		// A variable that ends in } is not that }.
+		"git push origin ${b} do --force": "git-force-push",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	for (const cmd of ["timeout 5 git status", "for f in a b; do echo $f; done", "echo do it && git push", "for f do echo $f; done", "git commit -m fix && git push origin done-else"]) assert.equal(rule(cmd), null, cmd);
 });

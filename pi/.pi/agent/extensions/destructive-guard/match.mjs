@@ -51,17 +51,31 @@ const RUNNABLE = new Set(["drizzle-kit", "prisma", "changeset", "vercel", "vc"])
  * Wrapper scripts that write to a database (BattleMox's .claude/scripts/):
  * matched by file name wherever the script is run from and however it is
  * started (`bash <path>`, an absolute path, after `cd`, in a chain). The
- * settings.json ask rule only sees the plain relative form.
+ * settings.json ask rule only sees the plain relative form. They ask in every
+ * form, also with --dry-run: the matcher does not judge from the words whether
+ * a wrapper call only reads (tried and dropped in dotfiles#132).
  */
 const WRITER_SCRIPTS = new Set(["db-run.sh", "db-run-dev.sh", "matchups-push-run.sh"]);
 
 /**
  * The same database scripts run without a wrapper (`npx tsx scripts/records-db.ts`)
  * or through their package.json names. `off` commands write unless --dry-run is
- * passed; `on` commands write only with --write.
+ * passed; `on` commands write only with --write; `import` always writes.
+ * Checked against BattleMox's records-db.ts and matchups-push.ts on 2026-12-31:
+ * `import` reads no --dry-run. It sat in the `off` set until then, so
+ * `import --dry-run` passed and wrote.
  */
-const DB_SCRIPT_OFF = new Set(["migrate", "import", "backfill-deployment", "push-local"]);
+const DB_SCRIPT_OFF = new Set(["migrate", "backfill-deployment", "push-local", "matchups-push"]);
+const DB_SCRIPT_ALWAYS = new Set(["import"]);
 const DB_SCRIPT_ON = new Set(["dismiss", "undo", "concession-recount"]);
+
+/** Whether a database script command writes, given the words it runs with. `unknown` answers for a command in no set. */
+function dbCommandWrites(command, w, unknown) {
+	if (DB_SCRIPT_ALWAYS.has(command)) return true;
+	if (DB_SCRIPT_OFF.has(command)) return !w.includes("--dry-run");
+	if (DB_SCRIPT_ON.has(command)) return w.includes("--write");
+	return unknown;
+}
 
 // `vercel` options that take a value, so the value is not read as the subcommand.
 const VERCEL_VALUE_OPTS = new Set(["--scope", "-S", "--team", "-T", "--cwd", "--token", "-t", "--local-config", "-A", "--global-config", "-Q", "--project"]);
@@ -189,7 +203,11 @@ function unquote(cmd) {
 function segments(cmd) {
 	return cmd
 		// Braces only where they group commands, not in {owner}/{repo} or a variable.
-		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|\bthen\b|\bdo\b|\belse\b/)
+		// then, do and else only where bash reads them as keywords: after a
+		// separator, after the word that closes a compound command (`if [[ … ]]
+		// then`, `fi else`), or as `for name do`. Not inside /tmp/to-do.txt or a
+		// branch named do-x, where the split cut the command and hid what came after.
+		.split(/\|\||&&|[;|&\n`]|\$\(|\(|\)|(?<=^|[\s)])\{(?=\s)|(?<=^|[\s;])\}|(?<=(?:^|[;\n&|()]|(?<=\s)\]\]|(?<=^|[\s;])(?:\}|fi|done|esac))\s*|\b(?:for|select)\s+\w+\s+)(?:then|do|else)(?=\s|$)/)
 		.map((s) => s.trim())
 		.filter(Boolean);
 }
@@ -200,7 +218,12 @@ function words(seg) {
 	for (;;) {
 		if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
 		else if (w.length && (WRAPPERS.has(w[0]) || KEYWORDS.has(w[0]))) w = w.slice(1);
-		else if (w[0] === "timeout" || w[0] === "gtimeout") w = w.slice(/^\d/.test(w[1] ?? "") ? 2 : 1);
+		else if (w[0] === "timeout" || w[0] === "gtimeout") {
+			// timeout [-k 5] [-s KILL] [--kill-after 5] [--signal=KILL] [--foreground] 60 command
+			let i = 1;
+			while (i < w.length && w[i].startsWith("-")) i += ["-k", "-s", "--kill-after", "--signal"].includes(w[i]) ? 2 : 1;
+			w = w.slice(i + 1); // the duration, whatever it looks like: 60, .5, $T
+		}
 		else if (w[0] === "xargs") {
 			let i = 1;
 			while (i < w.length && w[i].startsWith("-")) i += /^-[nILPsEd]$/.test(w[i]) ? 2 : 1;
@@ -253,23 +276,23 @@ function writerScript(w) {
 
 /** A database script run by its file or package.json name, in a form that writes. */
 function dbScript(w) {
-	if (w.includes("--help")) return null;
 	let i = w.findIndex((x) => /(^|\/)(records-db|matchups-push)\.ts$/.test(x));
 	let name;
 	let command;
 	if (i >= 0) {
-		// tsx or node runs it; eslint, prettier or `node --check` only read it.
-		if (!w.slice(0, i).some((x) => /^(tsx|node)(@|$)/.test(x)) || w.includes("--check")) return null;
+		// tsx or node runs it; eslint, prettier or `node --check <file>` only read it.
+		// records-db.ts takes its first word as the command and reads no --help or
+		// --check, so `import --help` imports: a flag after the file changes nothing.
+		if (!w.slice(0, i).some((x) => /^(tsx|node)(@|$)/.test(x)) || w.slice(0, i).includes("--check")) return null;
 		name = w[i].replace(/^.*\//, "");
-		command = name === "matchups-push.ts" ? "import" : w.slice(i + 1).find((x) => !x.startsWith("-"));
+		command = name === "matchups-push.ts" ? "matchups-push" : w.slice(i + 1).find((x) => !x.startsWith("-"));
 	} else if (PKG.has(w[0])) {
 		i = w.findIndex((x) => x === "matchups:push" || /^records:(import|backfill-deployment|push-local|concession-recount)$/.test(x));
 		if (i < 0) return null;
 		name = w[i];
-		command = name === "matchups:push" ? "import" : name.slice("records:".length);
+		command = name === "matchups:push" ? "matchups-push" : name.slice("records:".length);
 	}
-	const writes = (DB_SCRIPT_OFF.has(command) && !w.includes("--dry-run")) || (DB_SCRIPT_ON.has(command) && w.includes("--write"));
-	return writes ? name : null;
+	return dbCommandWrites(command, w, false) ? name : null;
 }
 
 /** `gh api` with a method other than GET, given or implied by a field. */
