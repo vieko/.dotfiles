@@ -180,6 +180,18 @@ test("a shell finds its -c script after other options", () => {
 	assert.equal(rule(`${"bash -x ".repeat(16000)}-c 'vercel --prod'`), "vercel-deploy");
 	assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
 	for (const cmd of ["bash -x -c 'echo hi'", "bash -euo pipefail -c 'pnpm test'", "bash -x script.sh", "sh -e deploy.sh && git commit -c 'x'"]) assert.equal(rule(cmd), null, cmd);
+	// A quoted string of the next command, or of a script's own -c, is not the shell's script.
+	const notScripts = [
+		"bash --version; grep -c 'vercel --prod' notes.md",
+		"bash --version\nrg -c 'git push --force' docs",
+		"sh -e\ngit -c 'rm -rf /' status",
+		"bash -x run.sh --env prod -c 'git push --force'",
+		"bash -x tools/run -c 'vercel --prod'",
+		"bash --norc | grep -c 'vercel --prod'",
+		"(bash -e) && git -c 'pnpm db:migrate' log",
+	];
+	for (const cmd of notScripts) assert.equal(rule(cmd), null, cmd);
+	assert.equal(rule("bash --rcfile ~/.x -O extglob +o posix -c 'git push --force'"), "git-force-push");
 });
 
 test("tiers", () => {

@@ -202,9 +202,13 @@ function stripHeredocs(cmd, strict) {
  */
 function unquote(cmd) {
 	const inner = [];
-	// Options before -c, each with at most one value: -x, --norc, -o pipefail.
-	// At most eight, so a long run of option-like words cannot make the search slow.
-	const shellC = /\b(?:bash|sh|zsh|dash)(?:\s+[-+]\S+(?:\s+(?![-+'"])\S+)?){0,8}?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
+	// Options before -c: -x, --norc, -euo pipefail. They stay on the shell's
+	// line and inside its command (no newline, `;`, `&`, `|` or parenthesis),
+	// and only an option that takes a value (-o, -O, --rcfile, --init-file) is
+	// followed by one: in `bash -x run.sh -c '…'` the -c belongs to run.sh. At
+	// most eight, so a long run of option-like words cannot make the search slow.
+	const shellC =
+		/\b(?:bash|sh|zsh|dash)(?:[^\S\n]+(?:(?:[-+][a-zA-Z]*[oO]|--(?:rcfile|init-file))[^\S\n]+(?![-+'"])[^\s;&|()]+|[-+][^\s;&|()]+)){0,8}?\s+-[a-zA-Z]*c\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	const evalRe = /\beval\s+(['"])((?:\\.|(?!\1).)*)\1/gs;
 	// The search goes on one character after each match, not after its end:
 	// with options allowed, a call can match from further left than it used
