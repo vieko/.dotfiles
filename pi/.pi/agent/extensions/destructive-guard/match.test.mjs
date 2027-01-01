@@ -142,13 +142,11 @@ test("tool calls from every harness", () => {
 test("database writer scripts ask in every form", () => {
 	const asks = [
 		".claude/scripts/matchups-push-run.sh /tmp/t.json",
-		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run",
 		"bash .claude/scripts/db-run.sh migrate",
 		"bash -x /home/v/dev/battlemox/.claude/scripts/db-run.sh migrate",
 		"/home/v/dev/battlemox/.claude/scripts/db-run-dev.sh import",
 		"cd .claude/scripts && ./db-run.sh pull",
 		"gh pr merge 1 --squash && ~/dev/battlemox/.claude/scripts/matchups-push-run.sh t.json",
-		"timeout 60 sh .claude/scripts/db-run.sh migrate --dry-run",
 		"source .claude/scripts/db-run.sh",
 		"bash -c '.claude/scripts/db-run.sh migrate'",
 	];
@@ -416,4 +414,43 @@ test("--prod on a Vercel listing is a read", () => {
 		"vercel ls --prod; vercel flags enable x --environment production": "vercel-flags",
 	};
 	for (const [cmd, want] of Object.entries(gated)) assert.equal(rule(cmd), want, cmd);
+});
+
+// 2026-12 on chaos: 6 of 47 Claude Code asks were a wrapper in a form that only reads.
+test("a database wrapper passes in a form that only reads", () => {
+	const reads = [
+		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run",
+		"timeout 60 sh .claude/scripts/db-run.sh migrate --dry-run",
+		"/home/v/dev/battlemox/.claude/scripts/db-run.sh migrate --dry-run 2>&1 | tail -20",
+		"bash .claude/scripts/db-run.sh migrate --dry-run",
+		"~/dev/battlemox/.claude/scripts/db-run.sh dismiss --from /tmp/ids.txt 2>&1 | tail -45",
+		".claude/scripts/db-run.sh undo feedback:12",
+		".claude/scripts/db-run-dev.sh backfill-deployment --dry-run",
+		"gh pr view 1 --json state; git log -1 --oneline; bash .claude/scripts/db-run.sh migrate --dry-run",
+	];
+	for (const c of reads) assert.equal(rule(c), null, c);
+	const asks = [
+		".claude/scripts/db-run.sh migrate",
+		".claude/scripts/db-run.sh dismiss --from /tmp/ids.txt --write",
+		// import reads no --dry-run: it writes.
+		".claude/scripts/db-run.sh import --dry-run",
+		".claude/scripts/db-run.sh pull",
+		".claude/scripts/db-run.sh",
+		".claude/scripts/db-run.sh --dry-run",
+		".claude/scripts/db-run.sh migrate --dry-run=false",
+		".claude/scripts/db-run.sh migrate --dry-run && .claude/scripts/db-run.sh migrate",
+		// bash -x would trace the database URL; source runs it in this shell.
+		"bash -x .claude/scripts/db-run.sh migrate --dry-run",
+		"source .claude/scripts/db-run.sh migrate --dry-run",
+		"env FOO=1 xargs .claude/scripts/db-run.sh migrate",
+		".claude/scripts/matchups-push-run.sh /tmp/t.json --dry-run; .claude/scripts/matchups-push-run.sh /tmp/t.json",
+	];
+	for (const c of asks) assert.equal(rule(c), "writer-script", c);
+});
+
+test("import writes with or without --dry-run, by file or package name", () => {
+	const asks = ["npx tsx scripts/records-db.ts import --dry-run", "pnpm --filter web records:import --dry-run", "npx tsx scripts/records-db.ts import"];
+	for (const c of asks) assert.equal(rule(c), "writer-script", c);
+	for (const c of ["pnpm matchups:push x.json --dry-run", "npx tsx scripts/matchups-push.ts x.json --dry-run"]) assert.equal(rule(c), null, c);
+	assert.equal(rule("npx tsx scripts/matchups-push.ts x.json"), "writer-script");
 });

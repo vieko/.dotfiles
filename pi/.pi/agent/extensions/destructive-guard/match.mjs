@@ -50,18 +50,31 @@ const RUNNABLE = new Set(["drizzle-kit", "prisma", "changeset", "vercel", "vc"])
 /**
  * Wrapper scripts that write to a database (BattleMox's .claude/scripts/):
  * matched by file name wherever the script is run from and however it is
- * started (`bash <path>`, an absolute path, after `cd`, in a chain). The
- * settings.json ask rule only sees the plain relative form.
+ * started (`bash <path>`, an absolute path, after `cd`, in a chain). This is
+ * the only gate: Claude Code's settings had an ask rule for the plain relative
+ * form until 2026-12-31. A form that only reads passes (wrapperReads).
  */
 const WRITER_SCRIPTS = new Set(["db-run.sh", "db-run-dev.sh", "matchups-push-run.sh"]);
 
 /**
  * The same database scripts run without a wrapper (`npx tsx scripts/records-db.ts`)
  * or through their package.json names. `off` commands write unless --dry-run is
- * passed; `on` commands write only with --write.
+ * passed; `on` commands write only with --write; `import` always writes.
+ * Checked against BattleMox's records-db.ts and matchups-push.ts on 2026-12-31:
+ * `import` reads no --dry-run. It sat in the `off` set until then, so
+ * `import --dry-run` passed and wrote.
  */
-const DB_SCRIPT_OFF = new Set(["migrate", "import", "backfill-deployment", "push-local"]);
+const DB_SCRIPT_OFF = new Set(["migrate", "backfill-deployment", "push-local", "matchups-push"]);
+const DB_SCRIPT_ALWAYS = new Set(["import"]);
 const DB_SCRIPT_ON = new Set(["dismiss", "undo", "concession-recount"]);
+
+/** Whether a database script command writes, given the words it runs with. `unknown` answers for a command in no set. */
+function dbCommandWrites(command, w, unknown) {
+	if (DB_SCRIPT_ALWAYS.has(command)) return true;
+	if (DB_SCRIPT_OFF.has(command)) return !w.includes("--dry-run");
+	if (DB_SCRIPT_ON.has(command)) return w.includes("--write");
+	return unknown;
+}
 
 // `vercel` options that take a value, so the value is not read as the subcommand.
 const VERCEL_VALUE_OPTS = new Set(["--scope", "-S", "--team", "-T", "--cwd", "--token", "-t", "--local-config", "-A", "--global-config", "-Q", "--project"]);
@@ -251,6 +264,22 @@ function writerScript(w) {
 	return null;
 }
 
+/**
+ * A wrapper run in a form that only reads: `db-run.sh migrate --dry-run`,
+ * `db-run.sh dismiss <ids>` without --write, `matchups-push-run.sh <file>
+ * --dry-run`. The wrappers hand their arguments to the scripts below, so the
+ * same flags decide. It must be run plainly: `source`, and a shell with an
+ * option (`bash -x` would trace the database URL), still ask. So does a
+ * command in no set (`pull`) and a call with no command.
+ */
+function wrapperReads(w, script) {
+	const i = w.findIndex((x) => x.replace(/^.*\//, "") === script);
+	if (i > 1 || (i === 1 && !SHELLS.has(w[0]))) return false;
+	const args = w.slice(i + 1);
+	if (script === "matchups-push-run.sh") return args.includes("--dry-run");
+	return !dbCommandWrites(args.find((x) => !x.startsWith("-")), args, true);
+}
+
 /** A database script run by its file or package.json name, in a form that writes. */
 function dbScript(w) {
 	if (w.includes("--help")) return null;
@@ -261,15 +290,14 @@ function dbScript(w) {
 		// tsx or node runs it; eslint, prettier or `node --check` only read it.
 		if (!w.slice(0, i).some((x) => /^(tsx|node)(@|$)/.test(x)) || w.includes("--check")) return null;
 		name = w[i].replace(/^.*\//, "");
-		command = name === "matchups-push.ts" ? "import" : w.slice(i + 1).find((x) => !x.startsWith("-"));
+		command = name === "matchups-push.ts" ? "matchups-push" : w.slice(i + 1).find((x) => !x.startsWith("-"));
 	} else if (PKG.has(w[0])) {
 		i = w.findIndex((x) => x === "matchups:push" || /^records:(import|backfill-deployment|push-local|concession-recount)$/.test(x));
 		if (i < 0) return null;
 		name = w[i];
-		command = name === "matchups:push" ? "import" : name.slice("records:".length);
+		command = name === "matchups:push" ? "matchups-push" : name.slice("records:".length);
 	}
-	const writes = (DB_SCRIPT_OFF.has(command) && !w.includes("--dry-run")) || (DB_SCRIPT_ON.has(command) && w.includes("--write"));
-	return writes ? name : null;
+	return dbCommandWrites(command, w, false) ? name : null;
 }
 
 /** `gh api` with a method other than GET, given or implied by a field. */
@@ -368,7 +396,7 @@ function checkWords(w, raw, opts = {}) {
 	if (prog === "approvals" && w.slice(1).some((x) => x === "approve" || x === "deny")) return SELF;
 
 	const script = writerScript(w);
-	if (script) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
+	if (script && !wrapperReads(w, script)) return { tier: "confirm", rule: "writer-script", reason: `${script} writes to a database (production or dev)` };
 
 	if (prog === "git") {
 		const { sub, args } = gitArgs(w);
