@@ -14,6 +14,7 @@
 #                every sh and bash script passes shellcheck -S warning
 #                (skipped when shellcheck is not installed, but not in CI)
 #   --typecheck  also pi-typecheck.sh on this checkout's extensions only
+#                (skipped on a host without the managed pi install, but not in CI)
 #                (no ~/dev repos), against PI_VERSION or `pi --version`
 #
 # Exit: 0 when every check passes, 1 otherwise.
@@ -94,6 +95,10 @@ if [[ "${1:-}" == "--typecheck" ]]; then
   version="${PI_VERSION:-$(pi --version 2>/dev/null)}"
   if [[ -z "$version" ]]; then
     skipped+=("skip  pi typecheck (no pi and no PI_VERSION)")
+  elif [[ -z "${CI:-}" && ! -d "$HOME/.pi/agent/install/releases/$version/node_modules" ]]; then
+    # pi-typecheck.sh reads the managed install. A host with pi from npm (chaos)
+    # has no release there, and the pre-push hook refused every push under pi/.
+    skipped+=("skip  pi typecheck (no managed pi $version install here; CI runs it)")
   else
     # A blank repo list skips the ~/dev checkouts: they are not this push.
     step "pi typecheck ($version)" env PI_TYPECHECK_REPOS=" " scripts/.scripts/pi-typecheck.sh "$version"
