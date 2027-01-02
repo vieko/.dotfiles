@@ -99,7 +99,9 @@ is one token with no spaces inside:
 
 Example: `styles:ste redact:1 remind:2 boards:gtm+status follow:#3146`.
 `turn-clock.ts` prints its "done 15:30 · 13s" line in the chat, not the
-footer.
+footer. `question-status.ts` shows `goal: …` in a one-line widget above the
+editor, because a sentence is not a footer item: the goal comes from the
+`Goal:` line that the global `AGENTS.md` asks for above a lettered list.
 
 Run `pi/.pi/agent/setup-pi.sh` once after stowing on a fresh machine, and again
 whenever `settings.base.json` or a host fragment changes. Because the generated

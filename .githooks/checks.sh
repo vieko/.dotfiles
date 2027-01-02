@@ -4,7 +4,7 @@
 #
 # Usage: .githooks/checks.sh [--typecheck]
 #
-#   always       destructive-guard, tab-title, lookup-batch, session-audit, golem-lane,
+#   always       destructive-guard, tab-title, question-status, lookup-batch, session-audit, golem-lane,
 #                construct-term, summon-golem, summon-familiar, pr-merge,
 #                slack-pr-mark, familiar-remote, bash-prompt, claude-guard and
 #                remind-at unit tests (remind-at: macOS only, skipped elsewhere);
@@ -72,6 +72,7 @@ runShellcheck() {
 
 step "destructive-guard tests" node --test pi/.pi/agent/extensions/destructive-guard/*.test.mjs
 step "tab-title tests" node --experimental-strip-types --test pi/.pi/agent/tests/tab-title.test.ts
+step "question-status tests" node --experimental-strip-types --test pi/.pi/agent/tests/question-status.test.ts
 step "lookup-batch tests" node --experimental-strip-types --test pi/.pi/agent/tests/lookup-batch.test.ts
 step "session-audit tests" node --test agents/.agents/skills/session-audit/scripts/*.test.mjs
 step "golem lane tests" node --test scripts/sandbox/golem-request.test.mjs
