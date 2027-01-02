@@ -7,7 +7,7 @@
           {
             "id": "destructive-guard",
             "type": "command",
-            "command": "f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; [ -f \"$f\" ] && node \"$f\" || true"
+            "command": "f=$HOME/.pi/agent/extensions/destructive-guard/claude-hook.mjs; { e=$(node \"$f\" 2>&1 1>&3); } 3>&1 || { echo \"destructive-guard is OFF, this call was not checked ($f): $e\" >&2; exit 1; }"
           }
         ]
       }

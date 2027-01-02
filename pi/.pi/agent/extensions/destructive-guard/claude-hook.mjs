@@ -17,11 +17,11 @@
  * Fails open: a parse error or a crash allows the call, so a broken hook
  * cannot stop every session. It must still be seen, since it loads from the
  * main checkout and one bad edit turns it off for every session on the host:
- * a failure exits 1 with a line on stderr, and the Claude Code settings
- * command does the same when node cannot start this file. Claude Code shows
- * that on each call. A hook past its time limit is cancelled with nothing
- * shown; `~/.claude/guard-selftest.sh` finds that one, and the status line
- * shows `guard:OFF!`. fx still runs the hook with `|| true`.
+ * a failure exits 1 with a line on stderr, and the hook commands in the Claude
+ * Code settings and in fx's hooks.json do the same when node cannot start this
+ * file. Both harnesses show that on each call. Claude Code cancels a hook past
+ * its time limit with nothing shown; `~/.claude/guard-selftest.sh` finds that
+ * one, and the status line shows `guard:OFF!`.
  * `PI_DESTRUCTIVE_GUARD=off` turns it off.
  */
 

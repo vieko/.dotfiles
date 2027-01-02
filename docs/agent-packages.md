@@ -375,8 +375,9 @@ Tracked in `fx/.fx/`:
   (`shell`, `edit_file`, `write_file`, `read_file`, `grep_files`) map to
   the Pi names in `match.mjs`. Hooks are experimental and off by default,
   and fx runs a personal hook file only after `fx hook trust`; a change to
-  the file stops its hooks until the next trust. `fx hook log` shows
-  decisions. Without the hook, fx's `auto` mode lets force-pushes, deploys
+  the file stops its hooks until the next trust, so run `~/.fx/setup-fx.sh`
+  on each host after one. A guard that fails does not stop the call; fx shows
+  `destructive-guard is OFF` on it. `fx hook log` shows decisions. Without the hook, fx's `auto` mode lets force-pushes, deploys
   and migrations run: its model reviewer looks only for prompt injection
   and harm to the machine.
 - `setup-fx.sh`: turns on `experimental.hooks`, trusts the hook file (from
