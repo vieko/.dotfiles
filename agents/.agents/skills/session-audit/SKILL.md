@@ -251,6 +251,21 @@ measure.
 
 ## Open experiments (settle before proposing new ones)
 
+- **Decision header** (started 2027-01-01, #139): the global AGENTS.md
+  asks for `Goal:`, `Where it stands:` and `This choice:` above a lettered
+  list, and `question-status.ts` shows the goal in the Rex row and above
+  the editor. Baseline, 2026-11-30 to 2027-01-01: 56% of the user's turns
+  follow a switch from another session (median day: 42 turns in 7.5
+  sessions); about 15 of 282 replies to a menu, read by hand, ask where
+  things stand, what a term means, or if the work is still needed. The
+  header targets those replies, not the number of menus ("One-token
+  decisions" stays closed). Read on 2027-01-08: the share of menus with a
+  `Goal:` line, the same hand-read, and the user's word. Keep it if the
+  user says the lines help. Under 80% of menus with the header means the
+  sentence is not read at the menu: the next lever is a count in
+  `question-status.ts`, not more text. Remove the sentence and the line
+  above the editor if the user says they do not help.
+
 - **Lookup batching** (started 2026-12-22): the `lookup-batch`
   extension gives the model one hidden reminder when a second
   consecutive turn makes one read-only lookup (at most 3 per session, 25
