@@ -339,6 +339,14 @@ lists steps for the user to run, try your tools first (a CLI, an API,
 the database, `rex`, Tailscale to another host); ask only for what they
 cannot reach.
 
+The user works in many sessions and comes to a decision from another
+thread. Start every lettered list with three labelled lines, one line
+each, for a reader who has forgotten this thread: `Goal:` what the thread
+is for, in the user's terms; `Where it stands:` what is done and what
+waits; `This choice:` what the answer changes and how to undo it. Keep
+the labels exact: `question-status.ts` shows the goal in the Rex row and
+above the editor.
+
 ## Timestamps
 
 Report times to the user in the system's local time zone (what `date`
