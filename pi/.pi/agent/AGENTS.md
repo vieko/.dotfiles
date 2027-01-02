@@ -341,11 +341,11 @@ cannot reach.
 
 The user works in many sessions and comes to a decision from another
 thread. Start every lettered list with three labelled lines, one line
-each, for a reader who has forgotten this thread: `Goal:` what the thread
-is for, in the user's terms; `Where it stands:` what is done and what
-waits; `This choice:` what the answer changes and how to undo it. Keep
-the labels exact: `question-status.ts` shows the goal in the Rex row and
-above the editor.
+each, for a reader who has forgotten this thread: `**Goal:**` what the
+thread is for, in the user's terms; `**Status:**` what is done and what
+waits; `**Choice:**` what the answer changes and how to undo it. Keep
+the labels exact and bold: `question-status.ts` shows the goal in the Rex
+row and above the editor.
 
 ## Timestamps
 

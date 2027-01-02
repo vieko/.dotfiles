@@ -9,8 +9,8 @@ const reply = [
 	"The PR is approved, but the deploy freeze blocks the merge.",
 	"",
 	"- **Goal:** hosted remote familiars can clone private `vercel` repos.",
-	"- **Where it stands:** the PR is approved; the freeze blocks the merge.",
-	"- **This choice:** wait for the freeze to end, or ask for an exception.",
+	"- **Status:** the PR is approved; the freeze blocks the merge.",
+	"- **Choice:** wait for the freeze to end, or ask for an exception.",
 	"",
 	"- a) **Wait for the freeze to end (recommended).** Auto-merge takes the PR later.",
 	"- b) Ask the on-call for an exception.",
@@ -19,19 +19,19 @@ const reply = [
 test("reads the three labelled lines above a menu", () => {
 	assert.deepEqual(parseHeader(reply), {
 		goal: "hosted remote familiars can clone private `vercel` repos.",
-		stands: "the PR is approved; the freeze blocks the merge.",
+		status: "the PR is approved; the freeze blocks the merge.",
 		choice: "wait for the freeze to end, or ask for an exception.",
 	});
 });
 
 test("accepts plain and bold-label forms, in any case", () => {
-	assert.equal(parseHeader("Goal: ship the rate limit\nThis choice: the threshold")?.goal, "ship the rate limit");
+	assert.equal(parseHeader("Goal: ship the rate limit\nChoice: the threshold")?.goal, "ship the rate limit");
 	assert.equal(parseHeader("**goal**: ship the rate limit")?.goal, "ship the rate limit");
-	assert.equal(parseHeader("* **Where it stands:** tests pass\n* **Goal:** x y")?.stands, "tests pass");
+	assert.equal(parseHeader("* **Status:** tests pass\n* **Goal:** x y")?.status, "tests pass");
 });
 
 test("no Goal line means no header", () => {
-	assert.equal(parseHeader("Where it stands: done\nThis choice: merge or wait"), null);
+	assert.equal(parseHeader("Status: done\nChoice: merge or wait"), null);
 	assert.equal(parseHeader("The goal: is not a label here"), null);
 	assert.equal(parseHeader("a) one\nb) two"), null);
 });
@@ -63,5 +63,5 @@ test("the line above the editor is one plain line", () => {
 
 test("AGENTS.md asks for the labels the parser reads", () => {
 	const rules = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
-	for (const label of HEADER_LABELS) assert.ok(rules.includes(`\`${label}:\``), `AGENTS.md lacks \`${label}:\``);
+	for (const label of HEADER_LABELS) assert.ok(rules.includes(`\`**${label}:**\``), `AGENTS.md lacks \`**${label}:**\``);
 });
