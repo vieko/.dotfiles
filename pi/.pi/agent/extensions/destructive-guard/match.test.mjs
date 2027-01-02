@@ -542,3 +542,23 @@ test("a shell keyword inside a word, or an option on timeout, does not hide the 
 	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
 	for (const cmd of ["timeout 5 git status", "for f in a b; do echo $f; done", "echo do it && git push", "for f do echo $f; done", "git commit -m fix && git push origin done-else"]) assert.equal(rule(cmd), null, cmd);
 });
+
+test("a quote in a comment does not hide the commands after it", () => {
+	const cases = {
+		// Run unasked on 2027-01-02: the apostrophe paired with the quote before `{`.
+		"# why: undo in each repo's settings\nmk(){ jq -n '{a:1}' | gh api -X POST repos/o/$1/rulesets --input -; }\nmk x": "repo-admin",
+		"# don't ask\ngit push --force origin 'x'": "git-force-push",
+		'# say "hi\nvercel --prod --name "x"': "vercel-deploy",
+		"ls; # it's\npnpm db:migrate && echo 'done'": "db-migrate",
+		"echo a\\'b # it's\ngit push -f origin 'x'": "git-force-push",
+		"cat <<'E'\nit's\nE\n# it's\ngit push -f origin 'x'": "git-force-push",
+		"bash -c \"# it's\ngit push -f origin 'x'\"": "git-force-push",
+		// Not comments: the rest of the line still runs.
+		"echo a#b; git push --force": "git-force-push",
+		"x=${a#b}; git push --force": "git-force-push",
+		"echo '# no'; git push --force": "git-force-push",
+		'echo "a # b"; git push --force': "git-force-push",
+	};
+	for (const [cmd, want] of Object.entries(cases)) assert.equal(rule(cmd), want, cmd);
+	for (const cmd of ["# git push --force\nls", "ls # vercel --prod", "# it's fine\ngit commit -m 'x'"]) assert.equal(rule(cmd), null, cmd);
+});

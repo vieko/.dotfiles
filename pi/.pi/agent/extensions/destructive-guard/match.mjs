@@ -193,6 +193,34 @@ function stripHeredocs(cmd, strict) {
 }
 
 /**
+ * Drop `# …` comments. As in bash, one starts at a `#` that begins a word
+ * outside quotes, so `a#b`, `${x#y}` and a `#` in a string stay.
+ */
+function stripComments(cmd) {
+	let out = "";
+	let quote = "";
+	for (let i = 0; i < cmd.length; i++) {
+		const c = cmd[i];
+		if (c === "\\" && quote !== "'") {
+			out += c + (cmd[++i] ?? "");
+			continue;
+		}
+		if (quote) {
+			if (c === quote) quote = "";
+		} else if (c === "'" || c === '"') quote = c;
+		else if (c === "#" && (i === 0 || /[\s;&|()]/.test(cmd[i - 1]))) {
+			const end = cmd.indexOf("\n", i);
+			if (end < 0) break;
+			i = end;
+			out += "\n";
+			continue;
+		}
+		out += c;
+	}
+	return out;
+}
+
+/**
  * Pull out the script of `bash -c '...'` (also after other options:
  * `bash -x -c`, `bash -euo pipefail -c`) and `eval "..."` so it is checked as
  * a command, then blank every quoted string so its words cannot match. A
@@ -545,20 +573,23 @@ function checkWords(w, raw, opts = {}) {
  */
 export function checkCommand(command, opts = {}, depth = 0) {
 	if (typeof command !== "string" || !command.trim() || depth > 3) return null;
-	// Both readings of the heredocs are checked and a hit in either counts.
-	// The strict one shows the lines the older one dropped. The older one
-	// stays because more text can also hide a command: a line shown again may
-	// close an apostrophe that a comment left open (`# don't`), and blanking
-	// then takes everything between the two.
-	const older = stripHeredocs(command, false);
+	// Every reading is checked and a hit in any of them counts. The strict one
+	// shows the lines the older one dropped. The last one has no comments: an
+	// apostrophe in one (`# the repo's rules`) pairs with the next quote in the
+	// command, and blanking then takes everything between the two. The others
+	// stay because more text can also hide a command, in the same way.
 	const strict = stripHeredocs(command, true);
-	const first = checkStripped(older, opts, depth);
-	if (first?.tier === "never" || strict === older) return first;
-	const second = checkStripped(strict, opts, depth);
-	return second?.tier === "never" ? second : (first ?? second);
+	const readings = new Set([stripHeredocs(command, false), strict, stripComments(strict)]);
+	let best = null;
+	for (const reading of readings) {
+		const hit = checkStripped(reading, opts, depth);
+		if (hit?.tier === "never") return hit;
+		best ??= hit;
+	}
+	return best;
 }
 
-/** checkCommand() for one reading of the heredocs. */
+/** checkCommand() for one reading of the command. */
 function checkStripped(reading, opts, depth) {
 	const stripped = reading.replace(/\\\n/g, " ");
 	const self = approvalSelf(stripped);
