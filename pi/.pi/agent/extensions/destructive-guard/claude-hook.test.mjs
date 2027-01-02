@@ -1,6 +1,9 @@
 // Run: node --test ~/.dotfiles/pi/.pi/agent/extensions/destructive-guard/*.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -55,5 +58,33 @@ test("a payload the hook cannot read allows the call, and says so", () => {
 		assert.equal(r.status, 1, input);
 		assert.equal(r.stdout, "", input);
 		assert.match(r.stderr, /^destructive-guard: the hook failed and did not check this call: .+\n$/, input);
+	}
+});
+
+test("fx's hook command asks when the guard works, and says so when it does not", () => {
+	const config = JSON.parse(readFileSync(new URL("../../../../../fx/.fx/hooks.json", import.meta.url), "utf8"));
+	const { command } = config.hooks.PreToolUse[0].hooks[0];
+	const home = mkdtempSync(join(tmpdir(), "fx-guard-"));
+	const dir = join(home, ".pi/agent/extensions/destructive-guard");
+	const input = JSON.stringify({ cwd: "/tmp", tool_name: "shell", tool_input: { command: "pnpm db:migrate" } });
+	const fx = () => spawnSync("sh", ["-c", command], { input, encoding: "utf8", env: { ...process.env, HOME: home, PI_DESTRUCTIVE_GUARD: "" } });
+	try {
+		// fx runs the call after exit 1 and shows the first line of stderr only.
+		const missing = fx();
+		assert.equal(missing.status, 1);
+		assert.match(missing.stderr, /^destructive-guard is OFF/);
+
+		mkdirSync(dirname(dir), { recursive: true });
+		cpSync(dirname(hook), dir, { recursive: true });
+		const works = fx();
+		assert.equal(works.status, 0, works.stderr);
+		assert.equal(JSON.parse(works.stdout).hookSpecificOutput.permissionDecision, "ask");
+
+		writeFileSync(join(dir, "match.mjs"), "throw new Error('bad edit');\n");
+		const broken = fx();
+		assert.equal(broken.status, 1);
+		assert.match(broken.stderr, /^destructive-guard is OFF/);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
 	}
 });

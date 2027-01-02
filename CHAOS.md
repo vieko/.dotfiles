@@ -38,9 +38,9 @@ corrected mid-run instead of re-run from scratch).
 
 ## Vessels
 
-PHYREXIA's binding policy applies (opus Summoner, sonnet-default
-Familiars with escalation only for a named reason, luna-default Golems
-for cross-family anti-collusion, sonnet Legions). CHAOS deltas:
+PHYREXIA's binding policy applies: the default model per construct is in
+`PHYREXIA.md`, "Vessels", and is not repeated here, because a copy went
+stale. Where a CHAOS delta below says something else, the delta wins:
 
 - **Claude Code on the Max plan (2026-11-25, revised 2026-12-24):** the
   Summoner runs opus at medium effort and does the work itself unless
