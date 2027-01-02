@@ -252,9 +252,10 @@ measure.
 ## Open experiments (settle before proposing new ones)
 
 - **Decision header** (started 2027-01-01, #139): the global AGENTS.md
-  asks for `Goal:`, `Where it stands:` and `This choice:` above a lettered
-  list, and `question-status.ts` shows the goal in the Rex row and above
-  the editor. Baseline, 2026-11-30 to 2027-01-01: 56% of the user's turns
+  asks for `Goal:`, `Status:` and `Choice:` above a lettered list (the last
+  two were `Where it stands:` and `This choice:` on the first day), and
+  `question-status.ts` shows the goal in the Rex row and above the
+  editor. Baseline, 2026-11-30 to 2027-01-01: 56% of the user's turns
   follow a switch from another session (median day: 42 turns in 7.5
   sessions); about 15 of 282 replies to a menu, read by hand, ask where
   things stand, what a term means, or if the work is still needed. The

@@ -13,7 +13,7 @@
  * records when the process exits.
  *
  * Decision header: the global AGENTS.md ("Ask or proceed") asks for three
- * labelled lines above a menu (`Goal:`, `Where it stands:`, `This choice:`),
+ * labelled lines above a menu (`**Goal:**`, `**Status:**`, `**Choice:**`),
  * for a user who comes from another session. When the reply has them, the
  * Rex row starts with the goal, and a `goal: …` line stays above the editor
  * until a later reply states a new one. It is a widget, not a footer item:
@@ -52,9 +52,9 @@ export function parseMenu(text: string): Menu | null {
 }
 
 /** The labels AGENTS.md asks for; a test keeps the two equal. */
-export const HEADER_LABELS = ["Goal", "Where it stands", "This choice"] as const;
+export const HEADER_LABELS = ["Goal", "Status", "Choice"] as const;
 
-export type Header = { goal: string; stands?: string; choice?: string };
+export type Header = { goal: string; status?: string; choice?: string };
 
 // Header line: "- **Goal:** ...", "**Goal**: ...", "Goal: ..."
 const headerLine = (label: string) => new RegExp(`^\\s*(?:[-*]\\s+)?\\**${label}\\**:\\**\\s+(.+)$`, "i");
@@ -69,8 +69,8 @@ export function parseHeader(text: string): Header | null {
 			if (m) found[i] = m[1]!.trim();
 		});
 	}
-	const [goal, stands, choice] = found;
-	return goal ? { goal, stands, choice } : null;
+	const [goal, status, choice] = found;
+	return goal ? { goal, status, choice } : null;
 }
 
 const ID = "question";
